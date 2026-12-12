@@ -110,6 +110,18 @@ class ProgressRepository @Inject constructor(
      */
     private val nextPlaybackStartOverrides = ConcurrentHashMap<String, Double>()
 
+    /**
+     * 该媒体是否播放过（有本地待同步进度、服务端有进度、或已看完）。
+     * 详情页据此把“播放”换成“从头播放”，并显式把下次起点覆盖为 0。
+     */
+    suspend fun hasWatched(mediaId: String): Boolean = syncMutex.withLock {
+        if (mediaId.isBlank()) return@withLock false
+        val scope = activeScope() ?: return@withLock false
+        if (pendingStore.latest(scope.serverId, scope.userId, mediaId) != null) return@withLock true
+        val progress = runCatching { api.progress(mediaId).data }.getOrNull()
+        progress != null && (progress.completed || progress.position > 0.0)
+    }
+
     fun prepareNextPlaybackStart(mediaId: String, positionSeconds: Double) {
         if (mediaId.isBlank() || !positionSeconds.isFinite()) return
         nextPlaybackStartOverrides[mediaId] = positionSeconds.coerceAtLeast(0.0)

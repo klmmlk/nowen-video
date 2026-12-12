@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +50,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import com.nowen.video.v2.core.data.CatalogRepository
+import com.nowen.video.v2.core.data.ProgressRepository
 import com.nowen.video.v2.core.data.SeriesRepository
 import com.nowen.video.v2.core.data.ServerSessionStore
 import com.nowen.video.v2.core.model.MediaDetail
@@ -69,11 +71,17 @@ data class TvDetailUiState(
     val loading: Boolean = true,
     val detail: MediaDetail? = null,
     val error: String? = null,
+    /** 是否播放过：决定主按钮显示“播放”还是“从头播放”。 */
+    val watched: Boolean = false,
+    /** 剧集的第一集 id；为空表示单集/电影。 */
+    val firstEpisodeId: String? = null,
 )
 
 @HiltViewModel
 class TvDetailViewModel @Inject constructor(
     private val repository: CatalogRepository,
+    private val progressRepository: ProgressRepository,
+    private val seriesRepository: SeriesRepository,
     val sessionStore: ServerSessionStore,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TvDetailUiState())
@@ -84,9 +92,35 @@ class TvDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { TvDetailUiState(loading = true) }
             repository.detail(mediaId)
-                .onSuccess { detail -> _state.update { TvDetailUiState(loading = false, detail = detail) } }
+                .onSuccess { detail ->
+                    val watched = runCatching { progressRepository.hasWatched(mediaId) }.getOrDefault(false)
+                    // 剧集：找该剧第一集，用于“从头播放”直接开播第一集。
+                    val firstEpisodeId = if (detail.seriesId.isNotBlank()) {
+                        runCatching { seriesRepository.load(detail.seriesId).getOrNull()?.firstEpisode?.id }
+                            .getOrNull()
+                    } else {
+                        null
+                    }
+                    _state.update {
+                        TvDetailUiState(
+                            loading = false,
+                            detail = detail,
+                            watched = watched,
+                            firstEpisodeId = firstEpisodeId,
+                        )
+                    }
+                }
                 .onFailure { error -> _state.update { TvDetailUiState(loading = false, error = error.message ?: "加载失败") } }
         }
+    }
+
+    /**
+     * 从头播放：把该媒体的一次性续播覆盖值设为 0，
+     * 播放器 load 时会读到 0 而不是历史进度。
+     */
+    fun playFromStart(mediaId: String) {
+        if (mediaId.isBlank()) return
+        progressRepository.prepareNextPlaybackStart(mediaId, 0.0)
     }
 }
 
@@ -117,8 +151,16 @@ fun TvDetailScreen(
             TvDetailContent(
                 detail = detail,
                 baseUrl = baseUrl,
+                watched = state.watched,
                 onBack = onBack,
                 onPlay = { onPlay(detail.id) },
+                // 从头播放：剧集跳第一集；单集/电影就播当前媒体，
+                // 并显式把下次起点覆盖为 0，绕开续播。
+                onPlayFromStart = {
+                    val target = state.firstEpisodeId ?: detail.id
+                    viewModel.playFromStart(target)
+                    onPlay(target)
+                },
                 onOpenSeries = { onOpenSeries(detail.seriesId) },
             )
         }
@@ -129,8 +171,10 @@ fun TvDetailScreen(
 private fun TvDetailContent(
     detail: MediaDetail,
     baseUrl: String?,
+    watched: Boolean,
     onBack: () -> Unit,
     onPlay: () -> Unit,
+    onPlayFromStart: () -> Unit,
     onOpenSeries: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -186,9 +230,26 @@ private fun TvDetailContent(
                         .tvRequestInitialFocus()
                         .tvFocusScale(shape = RoundedCornerShape(10.dp)),
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text("播放", style = MaterialTheme.typography.titleMedium)
+                }
+                if (watched) {
+                    OutlinedButton(
+                        onClick = onPlayFromStart,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .tvFocusScale(shape = RoundedCornerShape(10.dp)),
+                    ) {
+                        Icon(Icons.Filled.Replay, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("从头播放")
+                    }
                 }
                 if (detail.seriesId.isNotBlank()) {
                     OutlinedButton(
@@ -237,11 +298,18 @@ data class TvSeriesUiState(
     val loading: Boolean = true,
     val bundle: SeriesBundle? = null,
     val error: String? = null,
+    /** 第一集 id：从头播放用。 */
+    val firstEpisodeId: String? = null,
+    /** 最近看过的一集 id：继续播放用；没有观看记录时为空。 */
+    val resumeEpisodeId: String? = null,
+    /** 是否有任意一集播放过，决定是否显示“从头播放”。 */
+    val watched: Boolean = false,
 )
 
 @HiltViewModel
 class TvSeriesViewModel @Inject constructor(
     private val repository: SeriesRepository,
+    private val progressRepository: ProgressRepository,
     val sessionStore: ServerSessionStore,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TvSeriesUiState())
@@ -252,9 +320,33 @@ class TvSeriesViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { TvSeriesUiState(loading = true) }
             repository.load(seriesId)
-                .onSuccess { bundle -> _state.update { TvSeriesUiState(loading = false, bundle = bundle) } }
+                .onSuccess { bundle ->
+                    val ordered = bundle.seasons
+                        .sortedWith(compareBy({ it.seasonNumber == 0 }, { it.seasonNumber }))
+                        .flatMap { it.episodes.sortedBy { episode -> episode.episodeNumber } }
+                    val firstId = ordered.firstOrNull()?.id
+                    // 最近看过的一集：按集序取第一个“播放过”的；都没有则为空。
+                    val resumeId = ordered.firstOrNull { episode ->
+                        runCatching { progressRepository.hasWatched(episode.id) }.getOrDefault(false)
+                    }?.id
+                    _state.update {
+                        TvSeriesUiState(
+                            loading = false,
+                            bundle = bundle,
+                            firstEpisodeId = firstId,
+                            resumeEpisodeId = resumeId,
+                            watched = resumeId != null,
+                        )
+                    }
+                }
                 .onFailure { error -> _state.update { TvSeriesUiState(loading = false, error = error.message ?: "加载失败") } }
         }
+    }
+
+    /** 从头播放：把该集的一次性续播覆盖值设为 0。 */
+    fun playFromStart(episodeId: String) {
+        if (episodeId.isBlank()) return
+        progressRepository.prepareNextPlaybackStart(episodeId, 0.0)
     }
 }
 
@@ -285,9 +377,23 @@ fun TvSeriesDetailScreen(
             TvSeriesContent(
                 bundle = bundle,
                 baseUrl = baseUrl,
+                watched = state.watched,
                 onBack = onBack,
                 onEpisodeClick = onEpisodeClick,
                 onPlayEpisode = onPlayEpisode,
+                // 继续播放：优先最近看过的一集，否则第一集。
+                onContinue = {
+                    val target = state.resumeEpisodeId ?: state.firstEpisodeId
+                    if (target != null) onPlayEpisode(target)
+                },
+                // 从头播放：第一集，并清掉续播点。
+                onPlayFromStart = {
+                    val target = state.firstEpisodeId
+                    if (target != null) {
+                        viewModel.playFromStart(target)
+                        onPlayEpisode(target)
+                    }
+                },
             )
         }
     }
@@ -297,9 +403,12 @@ fun TvSeriesDetailScreen(
 private fun TvSeriesContent(
     bundle: SeriesBundle,
     baseUrl: String?,
+    watched: Boolean,
     onBack: () -> Unit,
     onEpisodeClick: (String, Boolean) -> Unit,
     onPlayEpisode: (String) -> Unit,
+    onContinue: () -> Unit,
+    onPlayFromStart: () -> Unit,
 ) {
     var selectedSeason by remember { mutableStateOf(0) }
     val seasons = remember(bundle) {
@@ -335,6 +444,33 @@ private fun TvSeriesContent(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Button(
+                    onClick = onContinue,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .tvFocusScale(shape = RoundedCornerShape(10.dp)),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("播放", style = MaterialTheme.typography.titleMedium)
+                }
+                if (watched) {
+                    OutlinedButton(
+                        onClick = onPlayFromStart,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .tvFocusScale(shape = RoundedCornerShape(10.dp)),
+                    ) {
+                        Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("从头播放", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
             }
         }
         item(key = "season_tabs") {

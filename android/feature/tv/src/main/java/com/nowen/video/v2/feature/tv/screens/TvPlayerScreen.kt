@@ -1,6 +1,7 @@
 package com.nowen.video.v2.feature.tv.screens
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -22,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,6 +78,12 @@ private const val SEEK_TIER2_MAX = 8
 private const val SEEK_TIER3_MAX = 15
 /** D-pad 连续 seek 的预览提交延时：停按左右键这么久后才真正执行 seek。 */
 private const val SEEK_PREVIEW_COMMIT_DELAY_MS = 450L
+/** remux 换源后屏蔽 discontinuity 的保护窗口。 */
+private const val STREAM_SEEK_GUARD_MS = 1_500L
+/** 提交 seek 后显示位置的锁定时长，避免被播放器旧位置覆盖。 */
+private const val DISPLAY_LOCK_MS = 1_200L
+/** 距上次方向键超过该时长视为新一轮连击，步长回到最小档。 */
+private const val STREAK_RESET_MS = 2_500L
 
 /**
  * TV 播放器：复用手机版 PlayerViewModel 的会话管理、进度上报与心跳，
@@ -109,8 +117,15 @@ fun TvPlayerScreen(
     var seekDirection by remember(mediaId) { mutableIntStateOf(0) }
     // 预览期间是否由本组件暂停了播放，提交后需要恢复。
     var pausedForPreview by remember(mediaId) { mutableStateOf(false) }
+    // 上次方向键 seek 的时刻：超过 STREAK_RESET_MS 没按则连击计数归零。
+    var lastSeekKeyAtMs by remember(mediaId) { mutableLongStateOf(0L) }
     var playerDurationMs by remember(mediaId) { mutableStateOf(0L) }
     var unsupportedTrackMessage by remember(mediaId) { mutableStateOf<String?>(null) }
+    // remux 换源会触发非用户操作的 SEEK discontinuity（位置重置到 0）。
+    // 用时间戳窗口屏蔽：换源后 1.5 秒内的 discontinuity 一律视为换源副产物。
+    var streamSeekGuardUntilMs by remember(mediaId) { mutableLongStateOf(0L) }
+    // 提交 seek 后短暂锁定显示位置，避免被播放器旧位置覆盖导致预览基数回跳。
+    var displayLockUntilMs by remember(mediaId) { mutableLongStateOf(0L) }
     val rootFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(mediaId) { viewModel.load(mediaId) }
@@ -185,6 +200,8 @@ fun TvPlayerScreen(
             // remux 管道流不能 seek，只能带 ?start= 重新连流。
             state.streamSeekRestart -> {
                 if (viewModel.seekStreamAt(target)) {
+                    streamSeekGuardUntilMs = SystemClock.elapsedRealtime() + STREAM_SEEK_GUARD_MS
+                    displayLockUntilMs = SystemClock.elapsedRealtime() + DISPLAY_LOCK_MS
                     player.pause()
                     isPlaying = false
                 }
@@ -226,10 +243,13 @@ fun TvPlayerScreen(
             if (player.isPlaying) player.pause()
             isPlaying = false
         }
-        if (seekDirection != direction) {
+        val now = SystemClock.elapsedRealtime()
+        val idleTooLong = now - lastSeekKeyAtMs > STREAK_RESET_MS
+        if (seekDirection != direction || idleTooLong) {
             seekDirection = direction
             seekStreak = 0
         }
+        lastSeekKeyAtMs = now
         seekStreak += 1
         val step = currentSeekStepMs()
         val base = seekPreviewMs ?: displayPositionMs
@@ -242,8 +262,8 @@ fun TvPlayerScreen(
         val preview = seekPreviewMs ?: return@LaunchedEffect
         delay(SEEK_PREVIEW_COMMIT_DELAY_MS)
         seekPreviewMs = null
-        seekStreak = 0
-        seekDirection = 0
+        // 注意：这里不能清零 seekStreak，否则每次提交后都回到 10 秒起步，
+        // 长按变速永远不会生效。连击计数由 previewSeekBy 的时间窗口维护。
         displayPositionMs = preview
         val resumeAfterSeek = pausedForPreview
         pausedForPreview = false
@@ -255,11 +275,16 @@ fun TvPlayerScreen(
             }
             state.streamSeekRestart -> {
                 if (viewModel.seekStreamAt(preview)) {
+                    streamSeekGuardUntilMs = SystemClock.elapsedRealtime() + STREAM_SEEK_GUARD_MS
+                    displayLockUntilMs = SystemClock.elapsedRealtime() + DISPLAY_LOCK_MS
                     player.pause()
                     isPlaying = false
                 }
             }
-            else -> player.seekTo(preview)
+            else -> {
+                displayLockUntilMs = SystemClock.elapsedRealtime() + DISPLAY_LOCK_MS
+                player.seekTo(preview)
+            }
         }
         // 预览前在播则恢复播放；remux 重连由新流自动起播，无需再 play。
         if (resumeAfterSeek && !state.streamSeekRestart) {
@@ -353,9 +378,9 @@ fun TvPlayerScreen(
         while (true) {
             // 预览期间冻结时间显示：画面已暂停，位置由 seekPreviewMs 驱动，
             // 不能被播放器的旧位置覆盖。
-            if (seekPreviewMs == null) {
+            if (seekPreviewMs == null && SystemClock.elapsedRealtime() >= displayLockUntilMs) {
                 displayPositionMs = if (state.offsetManaged) {
-                    (player.currentPosition.coerceAtLeast(0L) + state.sessionOffsetMs.coerceAtLeast(0L))
+                    (player.currentPosition.coerceAtLeast(0L) + state.positionOffsetMs.coerceAtLeast(0L))
                 } else {
                     player.currentPosition.coerceAtLeast(0L)
                 }
@@ -457,10 +482,18 @@ fun TvPlayerScreen(
                     player.pause()
                     viewModel.restartPlaybackSession(target, "exo_player_seek")
                 } else if (reason == Player.DISCONTINUITY_REASON_SEEK && current.streamSeekRestart) {
-                    // remux 流内部一旦发生 seek，同样只能带 ?start= 重连。
-                    val target = (current.positionOffsetMs + newPosition.positionMs.coerceAtLeast(0L))
-                        .coerceIn(0L, current.mediaDurationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
-                    if (viewModel.seekStreamAt(target)) player.pause()
+                    // remux 换源必然产生一次 SEEK 型 discontinuity（位置重置到 0）。
+                    // 换源后保护窗口内的事件全部丢弃，避免“偏移 + 0”再重连形成横跳。
+                    if (SystemClock.elapsedRealtime() < streamSeekGuardUntilMs) {
+                        // 换源副产物，忽略。
+                    } else {
+                        val target = (current.positionOffsetMs + newPosition.positionMs.coerceAtLeast(0L))
+                            .coerceIn(0L, current.mediaDurationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
+                        if (viewModel.seekStreamAt(target)) {
+                            streamSeekGuardUntilMs = SystemClock.elapsedRealtime() + STREAM_SEEK_GUARD_MS
+                            player.pause()
+                        }
+                    }
                 } else if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                     reportCurrentProgress(force = true)
                 }
