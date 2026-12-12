@@ -3,15 +3,12 @@ name: Release Docker
 # 构建并发布生产镜像到 GHCR。
 # 触发：推送 v* 标签，或在 Actions 页面手动触发（默认构建 main）。
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       ref:
-        description: '构建的分支 / 标签 / SHA（留空 = main）'
+        description: 要构建的 git ref，留空用当前分支
         required: false
-        default: 'main'
+        type: string
 
 permissions:
   contents: read

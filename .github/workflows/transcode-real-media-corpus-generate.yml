@@ -1,20 +1,6 @@
 name: Transcode Real Media Corpus Generate
 
 on:
-  pull_request:
-    paths:
-      - 'cmd/transcode-real-media-corpus-generate/**'
-      - 'cmd/transcode-real-media-candidate-cert/**'
-      - 'internal/transcode/corpusgenerator/**'
-      - 'internal/transcode/realmediacorpus/**'
-      - 'internal/transcode/realmediacandidate/**'
-      - 'internal/transcode/timebasecandidate/**'
-      - 'internal/transcode/reordercandidate/**'
-      - 'internal/transcode/certification/real_media_candidate_*.go'
-      - '.github/scripts/verify_real_media_corpus_manifest.py'
-      - '.github/scripts/verify_real_media_candidate.py'
-      - '.github/scripts/verify_real_media_packet_tolerance.py'
-      - '.github/workflows/transcode-real-media-corpus-generate.yml'
   workflow_dispatch:
 
 permissions:

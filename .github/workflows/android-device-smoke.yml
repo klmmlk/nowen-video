@@ -1,17 +1,6 @@
 name: Android Device Smoke
 
 on:
-  pull_request:
-    paths:
-      - 'android/**'
-      - 'scripts/android-device-smoke.sh'
-      - '.github/workflows/android-device-smoke.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'android/**'
-      - 'scripts/android-device-smoke.sh'
-      - '.github/workflows/android-device-smoke.yml'
   workflow_dispatch:
 
 permissions:

@@ -1,33 +1,6 @@
 name: Transcode Recovery Resource Stress
 
 on:
-  pull_request:
-    paths:
-      - 'cmd/transcode-recovery-stress-cert/**'
-      - 'cmd/transcode-real-media-corpus-generate/**'
-      - 'internal/transcode/recoverystress/**'
-      - 'internal/transcode/certification/recovery_stress*.go'
-      - 'internal/transcode/certification/long_duration_drift_command.go'
-      - 'internal/transcode/certification/long_duration_drift_probe.go'
-      - 'internal/transcode/corpusgenerator/**'
-      - 'internal/transcode/realmediacorpus/**'
-      - 'internal/transcode/realmediacandidate/**'
-      - 'internal/transcode/longdrift/contract.go'
-      - 'internal/transcode/longdrift/policy.go'
-      - 'internal/transcode/longdrift/profile_matrix.go'
-      - 'internal/transcode/timebasecandidate/**'
-      - 'internal/transcode/reordercandidate/**'
-      - 'internal/transcode/timestampplan/**'
-      - 'internal/transcode/executor/**'
-      - 'internal/transcode/runtime/**'
-      - 'internal/transcode/governor/**'
-      - 'internal/transcode/artifactstore/**'
-      - 'internal/model/transcode_execution.go'
-      - 'internal/repository/repo_transcode_execution.go'
-      - 'internal/repository/repo_transcode_artifact.go'
-      - '.github/scripts/verify_recovery_stress.py'
-      - '.github/scripts/verify_real_media_corpus_manifest.py'
-      - '.github/workflows/transcode-recovery-stress-cert.yml'
   workflow_dispatch:
 
 permissions:

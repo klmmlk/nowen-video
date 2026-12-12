@@ -9,24 +9,16 @@ run-name: >-
   ${{ github.ref_type == 'tag' && github.ref_name || inputs.version_name || '0.1.0' }}
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Product version, for example 2.0.0-rc.1'
+        description: 版本号，例如 1.3.9
         required: false
-        default: '2.0.0-rc.1'
+        type: string
       target:
-        description: 'Build target'
+        description: 构建目标：all / windows / macos / linux
         required: false
-        default: 'all'
-        type: choice
-        options:
-          - all
-          - windows
-          - macos
+        type: string
 
 jobs:
   fetch-assets:

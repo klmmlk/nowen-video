@@ -4,18 +4,16 @@ run-name: >-
   ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || '0.1.0' }}
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without v prefix, e.g. 1.3.5 or 1.3.5-rc.1'
-        required: true
+        description: 版本号，例如 1.3.9
+        required: false
+        type: string
       push_docker:
-        description: 'Build and push multi-arch Docker image to GHCR (and Docker Hub if configured)'
-        type: boolean
-        default: true
+        description: 是否同时推送 Docker 镜像：true / false
+        required: false
+        type: string
 
 permissions:
   contents: write

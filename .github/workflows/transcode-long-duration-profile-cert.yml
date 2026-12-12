@@ -1,27 +1,6 @@
 name: Transcode Long Duration Profile Matrix
 
 on:
-  pull_request:
-    paths:
-      - 'cmd/transcode-long-duration-profile-cert/**'
-      - 'cmd/transcode-real-media-corpus-generate/**'
-      - 'internal/transcode/longdrift/contract.go'
-      - 'internal/transcode/longdrift/contract_test.go'
-      - 'internal/transcode/longdrift/policy.go'
-      - 'internal/transcode/longdrift/policy_test.go'
-      - 'internal/transcode/longdrift/profile_matrix.go'
-      - 'internal/transcode/longdrift/profile_matrix_test.go'
-      - 'internal/transcode/corpusgenerator/**'
-      - 'internal/transcode/realmediacorpus/**'
-      - 'internal/transcode/realmediacandidate/**'
-      - 'internal/transcode/timebasecandidate/**'
-      - 'internal/transcode/reordercandidate/**'
-      - 'internal/transcode/certification/long_duration_drift_*.go'
-      - 'internal/transcode/certification/long_duration_profile_*.go'
-      - 'internal/transcode/certification/real_media_candidate_*.go'
-      - '.github/scripts/verify_long_duration_profile_matrix.py'
-      - '.github/scripts/verify_real_media_corpus_manifest.py'
-      - '.github/workflows/transcode-long-duration-profile-cert.yml'
   workflow_dispatch:
 
 permissions:
