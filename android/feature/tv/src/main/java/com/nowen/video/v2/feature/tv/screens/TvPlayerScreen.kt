@@ -66,7 +66,14 @@ import kotlinx.coroutines.delay
 
 private const val PERIODIC_PROGRESS_INTERVAL_MS = 10_000L
 private const val TV_CONTROLS_TIMEOUT_MS = 5_000L
-private const val SEEK_STEP_MS = 10_000L
+/**
+ * 长按快进/快退的分级步长：连击次数越多，单次步长越大。
+ * 第 1~3 次 10s，第 4~8 次 30s，第 9~15 次 60s，第 16 次起 120s。
+ */
+private val SEEK_STEP_TIERS_MS = longArrayOf(10_000L, 30_000L, 60_000L, 120_000L)
+private const val SEEK_TIER1_MAX = 3
+private const val SEEK_TIER2_MAX = 8
+private const val SEEK_TIER3_MAX = 15
 /** D-pad 连续 seek 的预览提交延时：停按左右键这么久后才真正执行 seek。 */
 private const val SEEK_PREVIEW_COMMIT_DELAY_MS = 450L
 
@@ -97,6 +104,11 @@ fun TvPlayerScreen(
     var subtitlesEnabled by rememberSaveable(mediaId) { mutableStateOf(true) }
     var displayPositionMs by remember(mediaId) { mutableStateOf(0L) }
     var seekPreviewMs by remember(mediaId) { mutableStateOf<Long?>(null) }
+    // 长按连击计数与方向：决定当前步长档位；换方向或停手后重置。
+    var seekStreak by remember(mediaId) { mutableIntStateOf(0) }
+    var seekDirection by remember(mediaId) { mutableIntStateOf(0) }
+    // 预览期间是否由本组件暂停了播放，提交后需要恢复。
+    var pausedForPreview by remember(mediaId) { mutableStateOf(false) }
     var playerDurationMs by remember(mediaId) { mutableStateOf(0L) }
     var unsupportedTrackMessage by remember(mediaId) { mutableStateOf<String?>(null) }
     val rootFocusRequester = remember { FocusRequester() }
@@ -187,16 +199,41 @@ fun TvPlayerScreen(
         seekToAbsolute(base + deltaMs, "tv_dpad_seek")
     }
 
+    /** 按连击次数取当前单次步长。 */
+    fun currentSeekStepMs(): Long = when {
+        seekStreak <= SEEK_TIER1_MAX -> SEEK_STEP_TIERS_MS[0]
+        seekStreak <= SEEK_TIER2_MAX -> SEEK_STEP_TIERS_MS[1]
+        seekStreak <= SEEK_TIER3_MAX -> SEEK_STEP_TIERS_MS[2]
+        else -> SEEK_STEP_TIERS_MS[3]
+    }
+
     /**
-     * 控件隐藏时的 D-pad seek：只更新预览位置、不弹出播放菜单，
-     * 连续按/长按左右键可持续累积偏移，停手 [SEEK_PREVIEW_COMMIT_DELAY_MS]
-     * 后由下面的防抖 effect 统一提交一次真正的 seek。
+     * 控件隐藏时的 D-pad seek：只更新预览位置、不弹出播放菜单。
+     *
+     * 预览期间画面定格：首次进入预览时暂停播放（记 pausedForPreview），
+     * 之后只累加预览时间，播放器位置不动；停手 [SEEK_PREVIEW_COMMIT_DELAY_MS]
+     * 后由下面的防抖 effect 统一提交一次真正的 seek 并恢复播放。
+     *
+     * 长按变速：连续同方向按键时 seekStreak 递增，单次步长按档位放大；
+     * 换方向或停手提交后计数清零，重新从 10 秒起步。
      */
-    fun previewSeekBy(deltaMs: Long) {
+    fun previewSeekBy(direction: Int) {
         val duration = effectiveDurationMs()
         if (duration <= 0L) return
+        if (seekPreviewMs == null) {
+            // 首次进入预览：暂停画面，避免按住期间画面继续走。
+            pausedForPreview = player.isPlaying
+            if (player.isPlaying) player.pause()
+            isPlaying = false
+        }
+        if (seekDirection != direction) {
+            seekDirection = direction
+            seekStreak = 0
+        }
+        seekStreak += 1
+        val step = currentSeekStepMs()
         val base = seekPreviewMs ?: displayPositionMs
-        seekPreviewMs = (base + deltaMs).coerceIn(0L, duration)
+        seekPreviewMs = (base + direction * step).coerceIn(0L, duration)
     }
 
     // D-pad seek 防抖提交：预览期间每次按键都会重启本 effect，
@@ -205,7 +242,11 @@ fun TvPlayerScreen(
         val preview = seekPreviewMs ?: return@LaunchedEffect
         delay(SEEK_PREVIEW_COMMIT_DELAY_MS)
         seekPreviewMs = null
+        seekStreak = 0
+        seekDirection = 0
         displayPositionMs = preview
+        val resumeAfterSeek = pausedForPreview
+        pausedForPreview = false
         when {
             state.sessionManaged -> {
                 player.pause()
@@ -219,6 +260,11 @@ fun TvPlayerScreen(
                 }
             }
             else -> player.seekTo(preview)
+        }
+        // 预览前在播则恢复播放；remux 重连由新流自动起播，无需再 play。
+        if (resumeAfterSeek && !state.streamSeekRestart) {
+            player.play()
+            isPlaying = true
         }
     }
 
@@ -305,10 +351,14 @@ fun TvPlayerScreen(
 
     LaunchedEffect(player, state.offsetManaged, state.positionOffsetMs, state.mediaDurationMs) {
         while (true) {
-            displayPositionMs = if (state.offsetManaged) {
-                (player.currentPosition.coerceAtLeast(0L) + state.sessionOffsetMs.coerceAtLeast(0L))
-            } else {
-                player.currentPosition.coerceAtLeast(0L)
+            // 预览期间冻结时间显示：画面已暂停，位置由 seekPreviewMs 驱动，
+            // 不能被播放器的旧位置覆盖。
+            if (seekPreviewMs == null) {
+                displayPositionMs = if (state.offsetManaged) {
+                    (player.currentPosition.coerceAtLeast(0L) + state.sessionOffsetMs.coerceAtLeast(0L))
+                } else {
+                    player.currentPosition.coerceAtLeast(0L)
+                }
             }
             val reportedDuration = state.mediaDurationMs.takeIf { it > 0L }
             val exoDuration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
@@ -451,11 +501,11 @@ fun TvPlayerScreen(
                         true
                     }
                     Key.DirectionLeft -> {
-                        previewSeekBy(-SEEK_STEP_MS)
+                        previewSeekBy(-1)
                         true
                     }
                     Key.DirectionRight -> {
-                        previewSeekBy(SEEK_STEP_MS)
+                        previewSeekBy(1)
                         true
                     }
                     // 上键不映射任何操作（音量交给电视遥控器的音量键），
