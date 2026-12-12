@@ -3,15 +3,32 @@ package service
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/nowen-video/nowen-video/internal/model"
 	transcodeexecutor "github.com/nowen-video/nowen-video/internal/transcode/executor"
 	transcodegovernor "github.com/nowen-video/nowen-video/internal/transcode/governor"
 )
+
+// normalizeRemuxStart 把客户端 ?start= 的秒数收敛成 FFmpeg 可用的输入 seek。
+// remux 是边转封装边推送的管道流，客户端无法 Range 跳转，只能带 start 重连；
+// 非法值、非正数与 NaN/Inf 一律忽略（等价从流开头播），不把任意字符串塞给 -ss。
+func normalizeRemuxStart(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	seconds, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0.5 {
+		return ""
+	}
+	return strconv.FormatFloat(seconds, 'f', 3, 64)
+}
 
 type ManagedRemuxMode string
 
@@ -91,7 +108,7 @@ func (s *StreamService) ManagedRemuxStream(mediaID string, w http.ResponseWriter
 	}
 
 	args := make([]string, 0, 32)
-	if start := strings.TrimSpace(r.URL.Query().Get("start")); start != "" && start != "0" {
+	if start := normalizeRemuxStart(r.URL.Query().Get("start")); start != "" {
 		args = append(args, "-ss", start)
 	}
 	args = append(args,

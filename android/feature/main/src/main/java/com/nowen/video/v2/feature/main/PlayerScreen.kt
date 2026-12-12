@@ -139,11 +139,22 @@ data class PlayerUiState(
     val sessionSubtitleTrack: Int = -1,
     val sessionBurnSubtitle: Boolean = false,
     val sessionRestarting: Boolean = false,
+    val streamBaseUrl: String = "",
+    val streamOffsetMs: Long = 0L,
+    val streamSeekRestart: Boolean = false,
     val danmakuCues: List<DanmakuCue> = emptyList(),
     val danmakuLoading: Boolean = false,
     val danmakuError: String? = null,
     val error: String? = null,
-)
+) {
+    /** 当前播放位置是否需要叠加偏移（会话 generation 或 remux 重连流）。 */
+    val offsetManaged: Boolean
+        get() = sessionManaged || streamOffsetMs > 0L
+
+    /** 相对位置对应的绝对片源位置偏移。 */
+    val positionOffsetMs: Long
+        get() = if (sessionManaged) sessionOffsetMs else streamOffsetMs
+}
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
@@ -220,6 +231,9 @@ class PlayerViewModel @Inject constructor(
                     sessionSubtitleTrack = -1,
                     sessionBurnSubtitle = false,
                     sessionRestarting = false,
+                    streamBaseUrl = "",
+                    streamOffsetMs = 0L,
+                    streamSeekRestart = false,
                     error = null,
                 )
             }
@@ -322,12 +336,19 @@ class PlayerViewModel @Inject constructor(
                 ?.takeUnless { it == resolved }
                 .orEmpty()
             val fallbackMethod = plan?.fallbackMethod.orEmpty()
+            // remux / smart_remux 是 FFmpeg 边转封装边推的 fMP4 管道流，ExoPlayer 判定
+            // 不可跳转（seek 会被夹回 0）。这类源只能在目标位置带 ?start= 重新连流。
+            val restartSeekStream = isRestartSeekMethod(stream.playbackMethod)
+            val startAtResume = restartSeekStream && resumeMs > 0L
             _state.update {
                 it.copy(
                     loading = false,
                     title = title,
-                    playbackUrl = resolved,
-                    resumePositionMs = resumeMs,
+                    playbackUrl = if (startAtResume) streamStartOffsetUrl(resolved, resumeMs) else resolved,
+                    streamBaseUrl = resolved,
+                    streamSeekRestart = restartSeekStream,
+                    streamOffsetMs = if (startAtResume) resumeMs else 0L,
+                    resumePositionMs = if (startAtResume) 0L else resumeMs,
                     mediaDurationMs = durationMs,
                     externalSubtitles = subtitles?.external.orEmpty(),
                     nextEpisode = nextEpisode,
@@ -398,6 +419,10 @@ class PlayerViewModel @Inject constructor(
                 sessionSubtitleTrack = generation?.subtitleTrack ?: it.sessionSubtitleTrack,
                 sessionBurnSubtitle = generation?.burnSubtitle ?: it.sessionBurnSubtitle,
                 sessionRestarting = false,
+                // 已切到会话 HLS：时间线归 sessionOffsetMs 管，清掉 remux 重连偏移。
+                streamBaseUrl = "",
+                streamOffsetMs = 0L,
+                streamSeekRestart = false,
                 error = null,
             )
         }
@@ -488,10 +513,34 @@ class PlayerViewModel @Inject constructor(
     fun absolutePositionMs(relativePositionMs: Long): Long {
         val current = _state.value
         return absolutePlaybackPositionMs(
-            sessionManaged = current.sessionManaged,
-            generationOffsetMs = current.sessionOffsetMs,
+            offsetManaged = current.offsetManaged,
+            offsetMs = current.positionOffsetMs,
             relativePositionMs = relativePositionMs,
         )
+    }
+
+    /**
+     * remux 类源不可跳转（ExoPlayer 对 `Accept-Ranges: none` 的 fMP4 管道流会把 seek
+     * 夹回 0，表现就是“一快进就从头播”）。这里改为带 `?start=` 重新连流，并把时间轴
+     * 按偏移映射，等价于一次真正的跳转。返回 true 表示确实要重新连流。
+     */
+    fun seekStreamAt(targetPositionMs: Long): Boolean {
+        val current = _state.value
+        if (current.sessionManaged || !current.streamSeekRestart) return false
+        if (current.streamBaseUrl.isBlank()) return false
+        val target = clampPlaybackTargetMs(targetPositionMs, current.mediaDurationMs)
+        val url = streamStartOffsetUrl(current.streamBaseUrl, target)
+        if (url == current.playbackUrl) return false
+        _state.update {
+            it.copy(
+                playbackUrl = url,
+                resumePositionMs = 0L,
+                streamOffsetMs = target,
+                fallbackNotice = "已跳转到 ${formatPlaybackTime(target)}",
+                error = null,
+            )
+        }
+        return true
     }
 
     fun restartPlaybackSession(targetPositionMs: Long, reason: String = "seek") {
@@ -578,8 +627,8 @@ class PlayerViewModel @Inject constructor(
         if (current.sessionRestarting) return
         val diagnostics = current.playbackDiagnostics
         val absolutePosition = absolutePlaybackPositionMs(
-            current.sessionManaged,
-            current.sessionOffsetMs,
+            current.offsetManaged,
+            current.positionOffsetMs,
             relativePositionMs,
         )
 
@@ -676,10 +725,18 @@ class PlayerViewModel @Inject constructor(
                 .takeUnless { it == "自动选择" }
                 ?: playbackMethodLabel(fallbackMethod)
             val previousMethodLabel = diagnostics.methodLabel
+            val fallbackRestartSeek = isRestartSeekMethod(fallbackMethod)
             _state.update {
                 it.copy(
-                    playbackUrl = diagnostics.fallbackUrl,
-                    resumePositionMs = absolutePosition.coerceAtLeast(0L),
+                    playbackUrl = if (fallbackRestartSeek) {
+                        streamStartOffsetUrl(diagnostics.fallbackUrl, absolutePosition)
+                    } else {
+                        diagnostics.fallbackUrl
+                    },
+                    streamBaseUrl = diagnostics.fallbackUrl,
+                    streamSeekRestart = fallbackRestartSeek,
+                    streamOffsetMs = if (fallbackRestartSeek) absolutePosition.coerceAtLeast(0L) else 0L,
+                    resumePositionMs = if (fallbackRestartSeek) 0L else absolutePosition.coerceAtLeast(0L),
                     playbackDiagnostics = diagnostics.copy(
                         method = fallbackMethod,
                         methodLabel = fallbackMethodLabel,
@@ -714,8 +771,8 @@ class PlayerViewModel @Inject constructor(
         if (mediaId.isBlank()) return
         val current = _state.value
         val absolutePosition = absolutePlaybackPositionMs(
-            current.sessionManaged,
-            current.sessionOffsetMs,
+            current.offsetManaged,
+            current.positionOffsetMs,
             positionMs,
         )
         val effectiveDuration = current.mediaDurationMs.takeIf { it > 0L } ?: durationMs
@@ -886,12 +943,20 @@ fun PlayerScreen(
         val target = clampPlaybackTargetMs(targetMs, duration)
         seekPreviewMs = null
         displayPositionMs = target
-        if (state.sessionManaged) {
-            player.pause()
-            isPlaying = false
-            viewModel.restartPlaybackSession(target, reason)
-        } else {
-            player.seekTo(target)
+        when {
+            state.sessionManaged -> {
+                player.pause()
+                isPlaying = false
+                viewModel.restartPlaybackSession(target, reason)
+            }
+            // remux 管道流不能 seek，只能带 ?start= 重新连流。
+            state.streamSeekRestart -> {
+                if (viewModel.seekStreamAt(target)) {
+                    player.pause()
+                    isPlaying = false
+                }
+            }
+            else -> player.seekTo(target)
         }
         revealControls()
     }
@@ -914,7 +979,10 @@ fun PlayerScreen(
                     ),
                 )
                 .build()
-            if (state.resumePositionMs > 0L && !state.sessionManaged) player.setMediaItem(item, state.resumePositionMs)
+            // 偏移播放（会话 generation / remux ?start= 重连）的内容本身从目标位置开始，
+            // 不能再对不可 seek 的流做 setMediaItem(position)，否则会被夹回 0。
+            val useResumePosition = state.resumePositionMs > 0L && !state.sessionManaged && !state.offsetManaged
+            if (useResumePosition) player.setMediaItem(item, state.resumePositionMs)
             else player.setMediaItem(item)
             player.prepare()
             player.playWhenReady = true
@@ -969,9 +1037,9 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(player, state.sessionManaged, state.sessionOffsetMs, state.mediaDurationMs) {
+    LaunchedEffect(player, state.offsetManaged, state.positionOffsetMs, state.mediaDurationMs) {
         while (true) {
-            displayPositionMs = if (state.sessionManaged) viewModel.absolutePositionMs(player.currentPosition)
+            displayPositionMs = if (state.offsetManaged) viewModel.absolutePositionMs(player.currentPosition)
             else player.currentPosition.coerceAtLeast(0L)
             val reportedDuration = state.mediaDurationMs.takeIf { it > 0L }
             val exoDuration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
@@ -1011,10 +1079,10 @@ fun PlayerScreen(
                 if (duration != null) playerDurationMs = duration
                 if (playbackState == Player.STATE_ENDED) {
                     val current = viewModel.state.value
-                    val relativeEnd = if (current.sessionManaged) {
+                    val relativeEnd = if (current.offsetManaged) {
                         relativePlaybackPositionMs(
-                            sessionManaged = true,
-                            generationOffsetMs = current.sessionOffsetMs,
+                            offsetManaged = true,
+                            offsetMs = current.positionOffsetMs,
                             absolutePositionMs = current.mediaDurationMs,
                         )
                     } else {
@@ -1056,6 +1124,13 @@ fun PlayerScreen(
                     )
                     player.pause()
                     viewModel.restartPlaybackSession(target, "exo_player_seek")
+                } else if (reason == Player.DISCONTINUITY_REASON_SEEK && current.streamSeekRestart) {
+                    // remux 流内部一旦发生 seek，同样只能带 ?start= 重连。
+                    val target = clampPlaybackTargetMs(
+                        current.positionOffsetMs + newPosition.positionMs.coerceAtLeast(0L),
+                        current.mediaDurationMs,
+                    )
+                    if (viewModel.seekStreamAt(target)) player.pause()
                 } else if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                     reportCurrentProgress(force = true)
                 }
