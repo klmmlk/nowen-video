@@ -164,12 +164,20 @@ fun TvPlayerScreen(
         val target = targetMs.coerceIn(0L, duration)
         seekPreviewMs = null
         displayPositionMs = target
-        if (state.sessionManaged) {
-            player.pause()
-            isPlaying = false
-            viewModel.restartPlaybackSession(target, reason)
-        } else {
-            player.seekTo(target)
+        when {
+            state.sessionManaged -> {
+                player.pause()
+                isPlaying = false
+                viewModel.restartPlaybackSession(target, reason)
+            }
+            // remux 管道流不能 seek，只能带 ?start= 重新连流。
+            state.streamSeekRestart -> {
+                if (viewModel.seekStreamAt(target)) {
+                    player.pause()
+                    isPlaying = false
+                }
+            }
+            else -> player.seekTo(target)
         }
         revealControls()
     }
@@ -198,12 +206,19 @@ fun TvPlayerScreen(
         delay(SEEK_PREVIEW_COMMIT_DELAY_MS)
         seekPreviewMs = null
         displayPositionMs = preview
-        if (state.sessionManaged) {
-            player.pause()
-            isPlaying = false
-            viewModel.restartPlaybackSession(preview, "tv_dpad_seek")
-        } else {
-            player.seekTo(preview)
+        when {
+            state.sessionManaged -> {
+                player.pause()
+                isPlaying = false
+                viewModel.restartPlaybackSession(preview, "tv_dpad_seek")
+            }
+            state.streamSeekRestart -> {
+                if (viewModel.seekStreamAt(preview)) {
+                    player.pause()
+                    isPlaying = false
+                }
+            }
+            else -> player.seekTo(preview)
         }
     }
 
@@ -243,7 +258,10 @@ fun TvPlayerScreen(
                     ),
                 )
                 .build()
-            if (state.resumePositionMs > 0L && !state.sessionManaged) player.setMediaItem(item, state.resumePositionMs)
+            // 偏移播放（会话 generation / remux ?start= 重连）的内容本身从目标位置开始，
+            // 不能再对不可 seek 的流做 setMediaItem(position)，否则会被夹回 0。
+            val useResumePosition = state.resumePositionMs > 0L && !state.sessionManaged && !state.offsetManaged
+            if (useResumePosition) player.setMediaItem(item, state.resumePositionMs)
             else player.setMediaItem(item)
             player.prepare()
             player.playWhenReady = true
@@ -285,9 +303,9 @@ fun TvPlayerScreen(
         }
     }
 
-    LaunchedEffect(player, state.sessionManaged, state.sessionOffsetMs, state.mediaDurationMs) {
+    LaunchedEffect(player, state.offsetManaged, state.positionOffsetMs, state.mediaDurationMs) {
         while (true) {
-            displayPositionMs = if (state.sessionManaged) {
+            displayPositionMs = if (state.offsetManaged) {
                 (player.currentPosition.coerceAtLeast(0L) + state.sessionOffsetMs.coerceAtLeast(0L))
             } else {
                 player.currentPosition.coerceAtLeast(0L)
@@ -388,6 +406,11 @@ fun TvPlayerScreen(
                         .coerceIn(0L, current.mediaDurationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
                     player.pause()
                     viewModel.restartPlaybackSession(target, "exo_player_seek")
+                } else if (reason == Player.DISCONTINUITY_REASON_SEEK && current.streamSeekRestart) {
+                    // remux 流内部一旦发生 seek，同样只能带 ?start= 重连。
+                    val target = (current.positionOffsetMs + newPosition.positionMs.coerceAtLeast(0L))
+                        .coerceIn(0L, current.mediaDurationMs.takeIf { it > 0L } ?: Long.MAX_VALUE)
+                    if (viewModel.seekStreamAt(target)) player.pause()
                 } else if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                     reportCurrentProgress(force = true)
                 }
