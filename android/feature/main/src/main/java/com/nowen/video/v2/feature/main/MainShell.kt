@@ -10,11 +10,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -57,8 +62,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -78,6 +89,8 @@ import com.nowen.video.v2.core.data.ServerSessionStore
 import com.nowen.video.v2.core.model.LibrarySummary
 import com.nowen.video.v2.core.model.MediaCard
 import com.nowen.video.v2.core.designsystem.HillsBottomDock
+import com.nowen.video.v2.core.designsystem.HillsMetrics
+import com.nowen.video.v2.core.designsystem.NowenMotion
 import com.nowen.video.v2.core.designsystem.NowenMobileMetrics
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -151,7 +164,10 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
         HISTORY_ROUTE, DOWNLOADS_ROUTE, SETTINGS_ROUTE, COLLECTIONS_ROUTE, COLLECTION_DETAIL_ROUTE -> null
         else -> null
     }
-    val showBottomBar = currentRoute != PLAYER_ROUTE &&
+    val searchKeyboardVisible = currentRoute == MainTab.Search.route &&
+        WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val showBottomBar = !searchKeyboardVisible &&
+        currentRoute != PLAYER_ROUTE &&
         currentRoute != OFFLINE_PLAYER_ROUTE &&
         currentRoute != LIBRARY_BROWSE_ROUTE &&
         currentRoute != DETAIL_ROUTE &&
@@ -237,12 +253,17 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
     }
 
     var showWorkspace by rememberSaveable { mutableStateOf(false) }
+    // Match the floating dock's real geometry, including gesture/3-button navigation.
+    val navigationBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dockContentInset = HillsMetrics.dockHeight + HillsMetrics.dockBottomGap * 2 + navigationBottomInset
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         NavHost(
             navController = navController,
             startDestination = MainTab.Home.route,
-            modifier = Modifier.fillMaxSize().padding(bottom = if (showBottomBar) 84.dp else 0.dp),
+            modifier = Modifier.fillMaxSize().padding(bottom = if (showBottomBar) dockContentInset else 0.dp),
+            enterTransition = { fadeIn(tween(NowenMotion.ContentEnterMs)) },
+            exitTransition = { fadeOut(tween(NowenMotion.ContentExitMs)) },
         ) {
             composable(MainTab.Home.route) {
                 LibraryScreen(
@@ -453,23 +474,22 @@ fun MainShell(viewModel: MainShellViewModel = hiltViewModel()) {
         }
         if (showBottomBar) {
             Box(Modifier.align(Alignment.BottomCenter)) {
-            HillsBottomDock {
-                MainTab.entries.forEach { item ->
-                    val selected = selectedTab == item
-                    WebMobileBottomBarItem(
-                        item = item,
-                        selected = selected,
-                        onClick = {
-                            navController.navigate(item.route) {
-                                popUpTo(MainTab.Home.route) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
+                HillsBottomDock {
+                    MainTab.entries.forEach { item ->
+                        WebMobileBottomBarItem(
+                            item = item,
+                            selected = selectedTab == item,
+                            onClick = {
+                                navController.navigate(item.route) {
+                                    popUpTo(MainTab.Home.route) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
-            }
             }
         }
     }
@@ -491,7 +511,7 @@ private fun WorkspaceMenu(
                 WorkspaceMenuRow(Icons.Default.History, "观看历史", "继续播放或管理记录", onHistory)
                 WorkspaceMenuRow(Icons.Default.CloudDownload, "离线下载", "管理本机媒体与空间", onDownloads)
                 WorkspaceMenuRow(Icons.Default.Collections, "系列合集", "按合集浏览影片", onCollections)
-                WorkspaceMenuRow(Icons.Default.Settings, "设置", "播放、下载和账号", onSettings)
+                WorkspaceMenuRow(Icons.Default.Settings, tr("设置", "Settings"), tr("播放、下载、语言与账号", "Playback, downloads, language & account"), onSettings)
             }
         },
         confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("关闭") } },
@@ -565,38 +585,44 @@ private fun WebMobileBottomBarItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val contentColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = tween(NowenMotion.ContentEnterMs),
+        label = "bottom_nav_selection",
+    )
     Box(
         modifier = modifier
             .padding(horizontal = 3.dp)
             .height(NowenMobileMetrics.TouchTarget)
             .clip(RoundedCornerShape(NowenMobileMetrics.ControlRadius))
-            .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-            )
-            .clickable(onClick = onClick),
+            .background(containerColor)
+            .semantics { this.selected = selected }
+            .clickable(role = Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
+        // Keep all items the same size; selecting a tab must not change its layout.
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
             Icon(
                 if (selected) item.selectedIcon else item.icon,
-                contentDescription = item.label,
+                contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier.size(20.dp),
             )
-            if (selected) {
-                Text(
-                    item.label,
-                    color = contentColor,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
+            Text(
+                item.label,
+                color = contentColor,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                textAlign = TextAlign.Center,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

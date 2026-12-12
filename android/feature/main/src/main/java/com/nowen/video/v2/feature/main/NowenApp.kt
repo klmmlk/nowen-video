@@ -4,10 +4,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -15,8 +17,11 @@ import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nowen.video.v2.core.data.PlayerPreferences
+import com.nowen.video.v2.core.data.PlayerPreferencesStore
 import com.nowen.video.v2.core.data.ServerSessionStore
 import com.nowen.video.v2.core.designsystem.NowenTheme
+import com.nowen.video.v2.core.designsystem.NowenMotion
 import com.nowen.video.v2.core.model.SessionSnapshot
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -28,7 +33,13 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class AppViewModel @Inject constructor(
     private val sessionStore: ServerSessionStore,
+    playerPreferencesStore: PlayerPreferencesStore,
 ) : ViewModel() {
+    val playerPreferences: StateFlow<PlayerPreferences> = playerPreferencesStore.preferences.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        PlayerPreferences(),
+    )
     val session: StateFlow<SessionSnapshot> = sessionStore.snapshot.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
@@ -45,7 +56,10 @@ class AppViewModel @Inject constructor(
 @Composable
 fun NowenApp(viewModel: AppViewModel = hiltViewModel()) {
     val session by viewModel.session.collectAsState()
+    val preferences by viewModel.playerPreferences.collectAsState()
+    val isEnglish = resolveIsEnglish(preferences.appLanguage)
 
+    CompositionLocalProvider(LocalIsEnglish provides isEnglish) {
     NowenTheme {
         AnimatedContent(
             targetState = when {
@@ -55,7 +69,10 @@ fun NowenApp(viewModel: AppViewModel = hiltViewModel()) {
                 session.user?.mustChangePassword == true -> RootDestination.Password
                 else -> RootDestination.Main
             },
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            transitionSpec = {
+                fadeIn(tween(NowenMotion.ContentEnterMs)) togetherWith
+                    fadeOut(tween(NowenMotion.ContentExitMs))
+            },
             label = "root_destination",
         ) { destination ->
             when (destination) {
@@ -72,6 +89,7 @@ fun NowenApp(viewModel: AppViewModel = hiltViewModel()) {
                 RootDestination.Main -> MainShell()
             }
         }
+    }
     }
 }
 

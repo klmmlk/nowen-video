@@ -49,6 +49,7 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
   const toast = useToast()
   const dialog = useDialog()
   const [libraries, setLibraries] = useState<Library[]>([])
+  const [managingUser, setManagingUser] = useState<string | null>(null)
   const [editingUser, setEditingUser] = useState<string | null>(null)
   const [loadingPerm, setLoadingPerm] = useState(false)
   const [savingPerm, setSavingPerm] = useState(false)
@@ -65,11 +66,14 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
   const [newUser, setNewUser] = useState({
     username: '',
     password: '',
+    child_mode: false,
     role: 'user' as 'user' | 'admin',
     nickname: '',
     email: '',
   })
 
+  const [childMode, setChildMode] = useState(false)
+  const [allowAutoPlayNext, setAllowAutoPlayNext] = useState(false)
   const [permLibraries, setPermLibraries] = useState<string[]>([])
   const [permRating, setPermRating] = useState('NC-17')
   const [permTimeLimit, setPermTimeLimit] = useState(0)
@@ -141,13 +145,14 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
         username: newUser.username.trim(),
         password: newUser.password,
         role: newUser.role,
+        child_mode: newUser.child_mode,
         nickname: newUser.nickname.trim() || undefined,
         email: newUser.email.trim() || undefined,
       })
       setUsers((current) => [res.data.data, ...current])
       toast.success(`已创建用户 ${res.data.data.username}`)
       setShowCreateModal(false)
-      setNewUser({ username: '', password: '', role: 'user', nickname: '', email: '' })
+      setNewUser({ username: '', password: '', role: 'user', nickname: '', email: '', child_mode: false })
     } catch (err: any) {
       toast.error(err?.response?.data?.error || '创建失败')
     } finally {
@@ -176,6 +181,8 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
       if (permissionRequestRef.current !== requestId) return
       const permission = res.data.data
       setPermLibraries(permission.allowed_libraries ? permission.allowed_libraries.split(',').filter(Boolean) : [])
+      setChildMode(Boolean(permission.child_mode))
+      setAllowAutoPlayNext(Boolean(permission.allow_auto_play_next))
       setPermRating(permission.max_rating_level || 'NC-17')
       setPermTimeLimit(Math.min(1440, Math.max(0, permission.daily_time_limit || 0)))
     } catch (err: any) {
@@ -193,11 +200,14 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
     setSavingPerm(true)
     try {
       await adminApi.updateUserPermission(userId, {
+        child_mode: childMode,
+        allow_auto_play_next: allowAutoPlayNext,
         allowed_libraries: permLibraries.join(','),
         max_rating_level: permRating,
         daily_time_limit: Math.min(1440, Math.max(0, permTimeLimit)),
       })
-      toast.success('权限已保存')
+      setUsers((items) => items.map((item) => item.id === userId ? { ...item, child_mode: childMode } : item))
+      toast.success('权限已保存，该账号需要重新登录')
       if (editingUser === userId) closePermEditor()
     } catch (err: any) {
       toast.error(err?.response?.data?.error || '保存权限失败')
@@ -248,21 +258,22 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
   return (
     <div className="space-y-5">
       <AdminPanel
-        title="用户管理"
-        description="创建账号、管理访问权限与登录状态。管理员账号不会显示禁用或删除操作。"
+        title="家庭成员"
         icon={<Users size={18} />}
         actions={(
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[220px] flex-1 sm:flex-none">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--nv-text-tertiary)]" />
-              <Input
-                value={keyword}
-                onChange={(event) => setKeyword(event.target.value)}
-                placeholder="搜索用户名 / 昵称 / 邮箱"
-                className="pl-9 sm:w-64"
-              />
-            </div>
-            <Button variant="primary" onClick={() => setShowCreateModal(true)}>
+            {(users.length > 8 || keyword) && (
+              <div className="relative min-w-0 flex-1 sm:flex-none">
+                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--nv-text-tertiary)]" />
+                <Input
+                  value={keyword}
+                  onChange={(event) => setKeyword(event.target.value)}
+                  placeholder="搜索用户名 / 昵称 / 邮箱"
+                  className="pl-9 sm:w-64"
+                />
+              </div>
+            )}
+            <Button variant="secondary" size="sm" onClick={() => setShowCreateModal(true)}>
               <UserPlus size={15} />
               新建用户
             </Button>
@@ -270,11 +281,6 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
         )}
         bodyClassName="p-0"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--nv-border-subtle)] px-5 py-3 text-xs text-[var(--nv-text-tertiary)] sm:px-6">
-          <span>当前显示 {filteredUsers.length} 位用户</span>
-          <span>总计 {users.length}</span>
-        </div>
-
         {filteredUsers.length === 0 ? (
           <EmptyState
             icon={<Users size={24} />}
@@ -286,7 +292,7 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
           <div className="divide-y divide-[var(--nv-border-subtle)]">
             {filteredUsers.map((user) => (
               <div key={user.id} className={user.disabled ? 'bg-[var(--nv-bg-surface-soft)] opacity-75' : undefined}>
-                <div className="flex flex-col gap-4 px-5 py-4 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
                   <div className="flex min-w-0 items-start gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--nv-bg-active)] text-sm font-semibold text-[var(--nv-action-primary)]">
                       {user.username.charAt(0).toUpperCase()}
@@ -296,62 +302,82 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
                         <span className="font-medium text-[var(--nv-text-primary)]">{user.username}</span>
                         {user.nickname && <span className="text-xs text-[var(--nv-text-tertiary)]">{user.nickname}</span>}
                         <Tag tone={user.role === 'admin' ? 'brand' : 'neutral'}>{user.role === 'admin' ? '管理员' : '普通用户'}</Tag>
+                        {user.child_mode && <Tag tone="brand">儿童账号</Tag>}
                         {user.disabled && <Tag tone="danger">已禁用</Tag>}
                         {user.must_change_pwd && <Tag tone="warning">需改密</Tag>}
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--nv-text-tertiary)]">
-                        <span>注册 {new Date(user.created_at).toLocaleDateString('zh-CN')}</span>
-                        <span>最近登录 {formatLastLogin(user)}</span>
-                        {user.last_login_ip && <span title="最近登录 IP">IP {user.last_login_ip}</span>}
-                        {user.email && <span className="truncate">{user.email}</span>}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 lg:justify-end">
-                    {user.role !== 'admin' && (
-                      <Button
-                        size="sm"
-                        variant={editingUser === user.id ? 'primary' : 'secondary'}
-                        onClick={() => void openPermEditor(user.id)}
-                        disabled={savingPerm}
-                      >
-                        <Shield size={14} />
-                        权限
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setResetPwdUser(user)
-                        setResetPwdValue('')
-                        setResetForceChange(true)
-                      }}
-                    >
-                      <KeyRound size={14} />
-                      密码
-                    </Button>
-                    {user.role !== 'admin' && (
-                      <Button size="sm" variant="ghost" onClick={() => handleToggleDisabled(user)}>
-                        {user.disabled ? <RotateCcw size={14} /> : <Ban size={14} />}
-                        {user.disabled ? '启用' : '禁用'}
-                      </Button>
-                    )}
-                    {user.role !== 'admin' && (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        iconOnly
-                        aria-label={`删除用户 ${user.username}`}
-                        title="删除用户"
-                        onClick={() => handleDeleteUser(user.id)}
-                      >
-                        <Trash2 size={15} />
-                      </Button>
-                    )}
-                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-expanded={managingUser === user.id}
+                    aria-controls={managingUser === user.id ? `member-${user.id}-actions` : undefined}
+                    aria-label={managingUser === user.id ? `收起 ${user.username} 的管理` : `管理 ${user.username}`}
+                    onClick={() => {
+                      closePermEditor()
+                      setManagingUser(managingUser === user.id ? null : user.id)
+                    }}
+                    disabled={savingPerm}
+                  >
+                    {managingUser === user.id ? '收起' : '管理'}
+                  </Button>
                 </div>
+
+                {managingUser === user.id && (
+                  <div id={`member-${user.id}-actions`} className="space-y-3 border-t border-[var(--nv-border-subtle)] px-4 py-3 sm:px-6">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--nv-text-tertiary)]">
+                      <span>注册 {new Date(user.created_at).toLocaleDateString('zh-CN')}</span>
+                      <span>最近登录 {formatLastLogin(user)}</span>
+                      {user.last_login_ip && <span title="最近登录 IP">IP {user.last_login_ip}</span>}
+                      {user.email && <span className="truncate">{user.email}</span>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {user.role !== 'admin' && (
+                        <Button
+                          size="sm"
+                          variant={editingUser === user.id ? 'primary' : 'secondary'}
+                          onClick={() => void openPermEditor(user.id)}
+                          disabled={savingPerm}
+                        >
+                          <Shield size={14} />
+                          权限
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setResetPwdUser(user)
+                          setResetPwdValue('')
+                          setResetForceChange(true)
+                        }}
+                      >
+                        <KeyRound size={14} />
+                        密码
+                      </Button>
+                      {user.role !== 'admin' && (
+                        <Button size="sm" variant="ghost" onClick={() => handleToggleDisabled(user)}>
+                          {user.disabled ? <RotateCcw size={14} /> : <Ban size={14} />}
+                          {user.disabled ? '启用' : '禁用'}
+                        </Button>
+                      )}
+                      {user.role !== 'admin' && (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          iconOnly
+                          aria-label={`删除用户 ${user.username}`}
+                          title="删除用户"
+                          onClick={() => handleDeleteUser(user.id)}
+                        >
+                          <Trash2 size={15} />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {editingUser === user.id && (
                   <div className="border-t border-[var(--nv-border-subtle)] bg-[var(--nv-bg-surface-soft)] px-5 py-5 sm:px-6">
@@ -367,11 +393,15 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
                               <Shield size={15} className="text-[var(--nv-action-primary)]" />
                               {user.username} 的权限
                             </h4>
-                            <p className="mt-1 text-xs text-[var(--nv-text-tertiary)]">不选择媒体库代表允许访问全部媒体库。</p>
+                            <p className="mt-1 text-xs text-[var(--nv-text-tertiary)]">{childMode ? '只开放已选影片库中、家长已确认分级的内容。未选择影片库时无法观看。' : '不选择影片库代表允许访问全部影片库。'}</p>
                           </div>
                           <AdminStatus tone="active">自定义权限</AdminStatus>
                         </div>
 
+                        <label className="flex items-start justify-between gap-4 rounded-lg border border-[var(--nv-border-default)] p-4">
+                          <span><strong className="block text-sm">儿童空间</strong><span className="mt-1 block text-sm text-[var(--nv-text-tertiary)]">使用独立账号。退出后，家长需要用自己的账号和密码登录。第三方 Emby 客户端暂不支持儿童账号。</span></span>
+                          <input type="checkbox" role="switch" aria-label="儿童空间" checked={childMode} disabled={savingPerm} onChange={(event) => { setChildMode(event.target.checked); if (event.target.checked) { setPermRating('G'); setPermLibraries([]); setAllowAutoPlayNext(false) } }} className="h-6 w-6 shrink-0" />
+                        </label>
                         <div>
                           <label className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--nv-text-secondary)]">
                             <FolderOpen size={13} />
@@ -404,7 +434,7 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
                           <div>
                             <label className="mb-2 block text-xs font-medium text-[var(--nv-text-secondary)]">最高可观看内容分级</label>
                             <Select value={permRating} onChange={(event) => setPermRating(event.target.value)} className="w-full" disabled={savingPerm}>
-                              {RATING_OPTIONS.map((option) => (
+                              {RATING_OPTIONS.filter((option) => !childMode || ['G','PG','PG-13'].includes(option.value)).map((option) => (
                                 <option key={option.value} value={option.value}>{option.label}</option>
                               ))}
                             </Select>
@@ -412,7 +442,7 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
                           <div>
                             <label className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--nv-text-secondary)]">
                               <Clock size={13} />
-                              每日观看时长限制
+                              {childMode ? '每日可观看时间（分钟）' : '每日观看时长参考限制'}
                             </label>
                             <Input
                               type="number"
@@ -433,6 +463,11 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
                           </div>
                         </div>
 
+                        {childMode && <label className="flex min-h-12 items-center justify-between gap-4">
+                          <span><strong className="block text-sm">自动播放下一集</strong><span className="text-xs text-[var(--nv-text-tertiary)]">由家长决定，儿童账号无法自行修改</span></span>
+                          <input type="checkbox" role="switch" aria-label="允许儿童自动连播" checked={allowAutoPlayNext} disabled={savingPerm} onChange={(event) => setAllowAutoPlayNext(event.target.checked)} className="h-6 w-6" />
+                        </label>}
+                        {childMode && <p className="text-xs text-[var(--nv-text-tertiary)]">观看时间按服务器当天累计；暂停后停止计时，倍速、拖动进度和重复播放不会重置额度。断网或未正常退出最多计入额外 15 秒。</p>}
                         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--nv-border-subtle)] pt-4">
                           <Button variant="ghost" onClick={closePermEditor} disabled={savingPerm}>取消</Button>
                           <Button variant="primary" loading={savingPerm} onClick={() => void savePerm()} disabled={loadingPerm}>
@@ -488,7 +523,7 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
             <label className="mb-1.5 block text-xs font-medium text-[var(--nv-text-secondary)]">角色</label>
             <Select
               value={newUser.role}
-              onChange={(event) => setNewUser({ ...newUser, role: event.target.value as 'user' | 'admin' })}
+              onChange={(event) => setNewUser({ ...newUser, role: event.target.value as 'user' | 'admin', child_mode: event.target.value === 'admin' ? false : newUser.child_mode })}
               className="w-full"
               disabled={creatingUser}
             >
@@ -496,6 +531,10 @@ export default function UsersTab({ users, setUsers }: UsersTabProps) {
               <option value="admin">管理员</option>
             </Select>
           </div>
+          {newUser.role === 'user' && <label className="flex items-start justify-between gap-3 rounded-lg border border-[var(--nv-border-default)] p-3">
+            <span><strong className="block text-sm">创建为儿童账号</strong><span className="mt-1 block text-sm text-[var(--nv-text-tertiary)]">初始不开放任何影片。创建后在“权限”中选择影片库和分级。</span></span>
+            <input type="checkbox" role="switch" aria-label="创建为儿童账号" checked={newUser.child_mode} disabled={creatingUser} onChange={(event) => setNewUser({ ...newUser, child_mode: event.target.checked })} className="h-6 w-6 shrink-0" />
+          </label>}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-xs font-medium text-[var(--nv-text-secondary)]">昵称（可选）</label>

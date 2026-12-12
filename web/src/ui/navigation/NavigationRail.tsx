@@ -1,10 +1,13 @@
 import type { ReactNode } from 'react'
-import { NavLink } from 'react-router-dom'
+import { NavLink, useLocation } from 'react-router-dom'
+import { m, useReducedMotion } from 'framer-motion'
+import { nowenMotion } from '@/lib/motion'
 
 export interface NavigationRailLinkProps {
   to: string
   icon: ReactNode
   label: string
+  activeOn?: string[]
   end?: boolean
   meta?: ReactNode
 }
@@ -15,23 +18,40 @@ export function NavigationRailLink({
   label,
   end = false,
   meta,
+  activeOn,
 }: NavigationRailLinkProps) {
+  const { pathname } = useLocation()
+  const prefersReducedMotion = useReducedMotion()
+  const forceActive = activeOn?.some((prefix) => pathname.startsWith(prefix)) ?? false
+
   return (
     <NavLink
       to={to}
       end={end}
-      className="nv-rail-item"
-      style={({ isActive }) => isActive ? {
-        background: 'var(--nv-fill-hover)',
-        borderColor: 'transparent',
-      } : undefined}
+      className={({ isActive }) => `nv-rail-item${isActive || forceActive ? ' active' : ''}`}
+      aria-current={forceActive ? 'page' : undefined}
       aria-label={label}
       title={label}
       data-label={label}
     >
-      <span className="nv-rail-icon">{icon}</span>
-      <span className="nv-rail-label">{label}</span>
-      {meta !== undefined && <span className="nv-rail-meta">{meta}</span>}
+      {({ isActive }) => {
+        const active = isActive || forceActive
+        return (
+          <>
+            {active && (
+              <m.span
+                layoutId="nowen-rail-active-pill"
+                className="nv-rail-active-capsule"
+                transition={prefersReducedMotion ? { duration: 0.01 } : nowenMotion.liquidCapsule}
+                aria-hidden="true"
+              />
+            )}
+            <span className="nv-rail-icon">{icon}</span>
+            <span className="nv-rail-label">{label}</span>
+            {meta !== undefined && <span className="nv-rail-meta">{meta}</span>}
+          </>
+        )
+      }}
     </NavLink>
   )
 }

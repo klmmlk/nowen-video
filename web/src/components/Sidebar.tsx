@@ -1,26 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
-import { libraryApi } from '@/api'
+import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { useTranslation } from '@/i18n'
-import type { Library } from '@/types'
+import { useToast } from '@/components/Toast'
+import { logoutDevice } from '@/utils/logoutDevice'
 import { BottomNavigation, NavigationRailLink, NavigationRailSection } from '@/ui'
-import {
-  ChevronLeft,
-  ChevronRight,
-  Film,
-  Folder,
-  Heart,
-  Home,
-  LogOut,
-  Moon,
-  Search,
-  Settings,
-  Sun,
-  Tv,
-  UserRound,
-} from 'lucide-react'
+import { ChevronLeft, ChevronRight, Clapperboard, Film, Heart, Home, LogOut, Moon, Search, Settings, Sun, UserRound } from 'lucide-react'
 
 interface SidebarProps {
   isMobileOpen?: boolean
@@ -29,57 +14,47 @@ interface SidebarProps {
   onCollapsedChange?: (collapsed: boolean) => void
 }
 
-function libraryIcon(type: Library['type']) {
-  if (type === 'tvshow') return <Tv size={15} aria-hidden="true" />
-  if (type === 'movie') return <Film size={15} aria-hidden="true" />
-  return <Folder size={15} aria-hidden="true" />
-}
-
 export default function Sidebar({ collapsed = false, onCollapsedChange }: SidebarProps) {
-  const { user, logout } = useAuthStore()
+  const { user } = useAuthStore()
+  const toast = useToast()
   const { theme, toggleTheme } = useThemeStore()
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const location = useLocation()
-  const [libraries, setLibraries] = useState<Library[]>([])
   const isDarkTheme = theme === 'dark'
   const themeActionLabel = isDarkTheme ? t('nav.switchToLight') : t('nav.switchToDark')
   const collapseActionLabel = collapsed ? '展开侧边栏' : '收起侧边栏'
+  const canManage = user?.role === 'admin' && !user.child_mode
+  const adminLabel = t('nav.admin')
 
   const displayName = user?.nickname?.trim() || user?.username || 'Admin'
   const initials = displayName.slice(0, 1).toUpperCase()
-  const currentLibraryId = useMemo(() => {
-    const match = location.pathname.match(/^\/library\/([^/]+)/)
-    return match?.[1] || ''
-  }, [location.pathname])
-
-  useEffect(() => {
-    let cancelled = false
-    libraryApi.list()
-      .then((response) => {
-        if (!cancelled) setLibraries(response.data.data || [])
-      })
-      .catch(() => {
-        if (!cancelled) setLibraries([])
-      })
-    return () => { cancelled = true }
-  }, [])
-
-  const mobileNavigationItems = [
+  const myNavigationItem = {
+    to: '/my', icon: <UserRound size={18} aria-hidden="true" />, label: t('nav.my'),
+    activeOn: ['/profile', '/history', '/playlists', '/stats', '/files', '/preprocess'],
+  }
+  const navigationItems = [
     { to: '/', end: true, icon: <Home size={18} aria-hidden="true" />, label: t('nav.home') },
     {
-      to: '/browse',
-      icon: <Film size={18} aria-hidden="true" />,
-      label: '影视库',
-      activeOn: ['/media/', '/series/', '/collections/', '/library/'],
+      to: '/browse', icon: <Film size={18} aria-hidden="true" />, label: t('nav.browse'),
+      activeOn: ['/search', '/media/', '/series/', '/collections', '/library/', '/person/'],
     },
-    { to: '/search', icon: <Search size={18} aria-hidden="true" />, label: t('nav.search') },
-    { to: '/my', icon: <UserRound size={18} aria-hidden="true" />, label: '我的' },
+    { to: '/favorites', icon: <Heart size={18} aria-hidden="true" />, label: t('nav.favorites') },
+  ]
+  // Mobile bottom nav only: a fifth Search entry. The desktop rail keeps its
+  // four items, and '/search' no longer highlights Browse once Search exists.
+  const searchNavigationItem = { to: '/search', icon: <Search size={18} aria-hidden="true" />, label: t('nav.search') }
+  const bottomNavigationItems = [
+    navigationItems[0],
+    { ...navigationItems[1], activeOn: (navigationItems[1].activeOn ?? []).filter((prefix) => prefix !== '/search') },
+    searchNavigationItem,
+    navigationItems[2],
+    { ...myNavigationItem, activeOn: [...myNavigationItem.activeOn, '/admin', '/manage-library'] },
   ]
 
-  const handleLogout = () => {
-    logout()
-    navigate('/login')
+  const handleLogout = async () => {
+    const confirmed = await logoutDevice()
+    if (!useAuthStore.getState().isAuthenticated) navigate('/login')
+    if (!confirmed && !useAuthStore.getState().isAuthenticated) toast.info('已在本机退出。需要撤销其他登录时，请在“登录设备”中操作。')
   }
 
   return (
@@ -88,9 +63,12 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
         <div className="nv-rail-brand-row">
           {!collapsed && (
             <button type="button" className="nv-rail-wordmark" onClick={() => navigate('/')} aria-label="返回首页">
+              <span className="nv-rail-brand-orb" aria-hidden="true">
+                <Clapperboard size={16} strokeWidth={2.2} />
+              </span>
               <span className="nv-rail-brand-copy">
                 <strong>NOWEN</strong>
-                <span>Video</span>
+                <span>Cinema</span>
               </span>
             </button>
           )}
@@ -99,16 +77,6 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
             <button
               type="button"
               className="nv-rail-collapse-toggle"
-              style={{
-                position: 'static',
-                marginInlineStart: collapsed ? 0 : 'auto',
-                width: 28,
-                minWidth: 28,
-                height: 28,
-                border: 0,
-                background: 'transparent',
-                boxShadow: 'none',
-              }}
               onClick={() => onCollapsedChange(!collapsed)}
               aria-label={collapseActionLabel}
               aria-controls="main-sidebar"
@@ -124,69 +92,54 @@ export default function Sidebar({ collapsed = false, onCollapsedChange }: Sideba
 
         <nav className="nv-rail-scroll">
           <NavigationRailSection>
-            <NavigationRailLink to="/" end icon={<Home size={15} aria-hidden="true" />} label={t('nav.home')} />
-            <NavigationRailLink to="/browse" icon={<Film size={15} aria-hidden="true" />} label="影视库" />
-            <NavigationRailLink to="/favorites" icon={<Heart size={15} aria-hidden="true" />} label="收藏" />
-            <NavigationRailLink to="/search" icon={<Search size={15} aria-hidden="true" />} label={t('nav.search')} />
+            {[...navigationItems, myNavigationItem].map((item) => <NavigationRailLink key={item.to} {...item} />)}
+            {import.meta.env.MODE === 'cloudflare' && (
+              <NavigationRailLink to="/manage-library" icon={<Settings size={18} aria-hidden="true" />} label="管理片库" />
+            )}
           </NavigationRailSection>
-
-          {libraries.length > 0 && (
-            <NavigationRailSection title="媒体库">
-              {libraries.map((library) => (
-                <NavigationRailLink
-                  key={library.id}
-                  to={`/library/${library.id}`}
-                  icon={libraryIcon(library.type)}
-                  label={library.name}
-                  meta={library.media_count !== undefined ? library.media_count : undefined}
-                />
-              ))}
-              {currentLibraryId && !libraries.some((library) => library.id === currentLibraryId) && (
-                <NavigationRailLink to={`/library/${currentLibraryId}`} icon={<Folder size={15} />} label="当前媒体库" />
-              )}
-            </NavigationRailSection>
-          )}
         </nav>
 
         <div className="nv-rail-footer">
           <button
             type="button"
             className="nv-rail-profile"
-            onClick={() => navigate('/profile')}
-            aria-label="打开个人资料"
-            title={collapsed ? displayName : undefined}
+            onClick={() => navigate('/my')}
+            aria-label={t('nav.my')}
+            title={displayName}
           >
             <span className="nv-rail-avatar" aria-hidden="true">{initials}</span>
             <span className="nv-rail-profile-copy">
               <strong>{displayName}</strong>
-              <span>{user?.role === 'admin' ? '管理员' : '用户'}</span>
+              <span>{user?.child_mode ? '儿童空间' : user?.role === 'admin' ? '管理员' : '用户'}</span>
             </span>
           </button>
 
           <div className="nv-rail-footer-actions">
-            {user?.role === 'admin' && (
-              <button type="button" className="nv-rail-action" onClick={() => navigate('/admin')} aria-label="管理中心" title="管理中心">
+            {canManage && (
+              <NavLink to="/admin" className="nv-rail-action" aria-label={adminLabel} title={adminLabel}>
                 <Settings size={15} aria-hidden="true" />
-              </button>
+              </NavLink>
             )}
             <button
               type="button"
               className="nv-rail-action"
-              onClick={toggleTheme}
+              onClick={(event) => toggleTheme({ x: event.clientX, y: event.clientY })}
               aria-label={themeActionLabel}
               aria-pressed={!isDarkTheme}
               title={themeActionLabel}
             >
               {isDarkTheme ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
             </button>
-            <button type="button" className="nv-rail-action" onClick={handleLogout} aria-label={t('nav.logout')} title={t('nav.logout')}>
-              <LogOut size={15} aria-hidden="true" />
-            </button>
+            {import.meta.env.MODE !== 'demo' && (
+              <button type="button" className="nv-rail-action" onClick={handleLogout} aria-label={t('nav.logout')} title={t('nav.logout')}>
+                <LogOut size={15} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       </aside>
 
-      <BottomNavigation items={mobileNavigationItems} />
+      <BottomNavigation items={bottomNavigationItems} />
     </>
   )
 }

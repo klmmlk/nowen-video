@@ -164,6 +164,21 @@ The current interface covers desktop and mobile clients with both light and dark
 
 ## 🚀 Quick Start
 
+### One-click Cloudflare Workers deployment (private library)
+
+Deploy a private, single-admin library without a home server or NAS. Upload videos and cover images, edit metadata, search, keep favorites and playlists, and resume playback across browsers. Videos live in a private R2 bucket. The catalog and watch history are stored in D1.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cropflre/nowen-video/tree/main/web)
+
+1. Enable [R2 storage](https://developers.cloudflare.com/r2/get-started/) on your Cloudflare account. Click the button and authorize GitHub when prompted.
+2. Keep the default build commands, confirm the Worker name, then click **Deploy**. Cloudflare provisions the D1 and R2 bindings.
+3. In the Worker's **Settings → Variables and Secrets**, create an `ADMIN_PASSWORD` secret of at least 12 characters and deploy.
+4. Open your `*.workers.dev` URL, sign in, and upload a video from **Manage library**.
+
+The Workers edition plays MP4, M4V, and WebM files directly in the browser. Use the Docker or NAS edition for media scanning, scraping, FFmpeg transcoding, or multiple accounts. R2 activation may require billing details, and usage beyond its included allowance is billed. [Deployment guide](./web/cloudflare/README.md)
+
+The [public demo](https://video.nowen.cn/) offers 100 Oscar-winning film entries, cast photos, and a playback sample without an account.
+
 ### 1. Docker (Recommended)
 
 Use the official Docker Hub image directly:
@@ -304,9 +319,7 @@ See [android/README.md](./android/README.md).
 
 ### 🐮 fnOS
 
-Nowen Video（弄文影视） has an official fnOS `.fpk` build and release flow covering package resources, Docker Project integration, desktop entry, install / upgrade / uninstall lifecycle hooks, permissions, and fnpack validation.
-
-Official releases provide the corresponding `.fpk` asset through GitHub Release.
+Download the universal `.fpk` labeled “弄文影视” from GitHub Releases and install it through the fnOS App Center. The same installer works on AMD64 (x86_64) and ARM64, with Docker selecting the matching image. [fnOS packaging and release details](./scripts/fpk/README.md)
 
 ## 📦 Release Channels
 

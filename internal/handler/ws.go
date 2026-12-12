@@ -20,6 +20,8 @@ var upgrader = websocket.Upgrader{
 
 // WSHandler WebSocket处理器
 type WSHandler struct {
+	auth   *service.AuthService
+	users  *service.UserService
 	hub    *service.WSHub
 	logger *zap.SugaredLogger
 }
@@ -29,17 +31,33 @@ func (h *WSHandler) HandleWebSocket(c *gin.Context) {
 	// 获取用户信息（已通过JWT中间件验证）
 	userID, _ := c.Get("user_id")
 
+	// Check again on delivery: a pre-existing adult socket must not survive a
+	// parent's conversion of the account into a child account.
+	uid, _ := userID.(string)
+	if h.users == nil {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
+	initial, err := h.users.GetProfile(uid)
+	expectedVersion := c.GetInt("token_version")
+	if err != nil || initial.ChildMode || initial.Disabled || initial.TokenVersion != expectedVersion {
+		c.AbortWithStatus(http.StatusForbidden)
+		return
+	}
+	sessionID := c.GetString("device_session_id")
+	authorize := func() bool {
+		if sessionID != "" && (h.auth == nil || h.auth.ValidateDeviceSession(uid, sessionID) != nil) {
+			return false
+		}
+		current, err := h.users.GetProfile(uid)
+		return err == nil && !current.ChildMode && !current.Disabled && current.TokenVersion == expectedVersion
+	}
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		h.logger.Errorf("WebSocket升级失败: %v", err)
 		return
 	}
 
-	uid := ""
-	if userID != nil {
-		uid = userID.(string)
-	}
-
-	h.hub.RegisterClient(conn, uid)
+	h.hub.RegisterClient(conn, uid, authorize)
 	h.logger.Debugf("新的WebSocket连接: user=%s", uid)
 }

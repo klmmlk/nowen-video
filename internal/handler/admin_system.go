@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-video/nowen-video/internal/model"
+	"github.com/nowen-video/nowen-video/internal/service"
 )
 
 // ==================== 批量操作 ====================
@@ -46,6 +48,8 @@ func (h *AdminHandler) BatchScan(c *gin.Context) {
 // BatchScrapeRequest 批量刮削请求
 type BatchScrapeRequest struct {
 	MediaIDs []string `json:"media_ids" binding:"required"`
+	// Mode 刷新档位：fill-missing（默认，只补缺失）或 replace（全部替换）。
+	Mode string `json:"mode"`
 }
 
 // BatchScrape 批量刮削元数据
@@ -55,13 +59,14 @@ func (h *AdminHandler) BatchScrape(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数无效"})
 		return
 	}
+	mode := service.ParseScrapeMode(req.Mode)
 
 	// 异步执行批量刮削
 	go func() {
 		success := 0
 		failed := 0
 		for _, id := range req.MediaIDs {
-			if err := h.metadataService.ScrapeMedia(id); err != nil {
+			if err := h.metadataService.ScrapeMediaWithMode(id, mode); err != nil {
 				failed++
 			} else {
 				success++
@@ -91,9 +96,11 @@ func (h *AdminHandler) GetUserPermission(c *gin.Context) {
 
 // UpdateUserPermissionRequest 更新用户权限请求
 type UpdateUserPermissionRequest struct {
-	AllowedLibraries string `json:"allowed_libraries"` // 逗号分隔的媒体库ID
-	MaxRatingLevel   string `json:"max_rating_level"`
-	DailyTimeLimit   int    `json:"daily_time_limit"` // 分钟
+	AllowAutoPlayNext *bool  `json:"allow_auto_play_next"`
+	ChildMode         *bool  `json:"child_mode"`
+	AllowedLibraries  string `json:"allowed_libraries"` // 逗号分隔的媒体库ID
+	MaxRatingLevel    string `json:"max_rating_level"`
+	DailyTimeLimit    int    `json:"daily_time_limit"` // 分钟
 }
 
 // UpdateUserPermission 更新用户权限
@@ -106,11 +113,29 @@ func (h *AdminHandler) UpdateUserPermission(c *gin.Context) {
 		return
 	}
 
-	if err := h.permissionService.UpdateUserPermission(userID, req.AllowedLibraries, req.MaxRatingLevel, req.DailyTimeLimit); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新权限失败"})
+	mode := []bool{}
+	if req.ChildMode != nil {
+		mode = append(mode, *req.ChildMode)
+	}
+	if req.AllowAutoPlayNext != nil {
+		if len(mode) == 0 {
+			current, err := h.permissionService.GetUserPermission(userID)
+			if err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "无法读取当前权限"})
+				return
+			}
+			mode = append(mode, current.ChildMode)
+		}
+		mode = append(mode, *req.AllowAutoPlayNext)
+	}
+	if err := h.permissionService.UpdateUserPermission(userID, req.AllowedLibraries, req.MaxRatingLevel, req.DailyTimeLimit, mode...); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "更新权限失败"})
 		return
 	}
 
+	if encoded, err := json.Marshal(req); err == nil {
+		h.auditFromContext(c, "family.permission", "user", userID, string(encoded))
+	}
 	c.JSON(http.StatusOK, gin.H{"message": "权限已更新"})
 }
 

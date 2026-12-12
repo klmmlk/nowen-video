@@ -102,7 +102,7 @@ func (h *Handler) PublicUsersHandler(c *gin.Context) {
 	for i := range users {
 		u := &users[i]
 		// 跳过已禁用的用户
-		if u.Disabled {
+		if u.Disabled || u.ChildMode {
 			continue
 		}
 		out = append(out, EmbyUser{
@@ -187,14 +187,22 @@ func (h *Handler) AuthenticateByNameHandler(c *gin.Context) {
 		return
 	}
 
-	loginReq := &service.LoginRequest{Username: username, Password: password}
+	loginReq := &service.LoginRequest{Username: username, Password: password, CompatibilityClient: true, DeviceName: parseEmbyAuthHeader(c.GetHeader("X-Emby-Authorization")).Device}
 	tok, err := h.auth.Login(loginReq, c.ClientIP(), c.GetHeader("User-Agent"))
 	if err != nil {
+		if err == service.ErrForbidden {
+			c.JSON(http.StatusForbidden, gin.H{"Error": "儿童账号请使用 Nowen Video 网页端"})
+			return
+		}
 		h.logger.Infof("[emby] 登录失败 user=%s err=%v", username, err)
 		c.JSON(http.StatusUnauthorized, gin.H{"Error": "Invalid username or password"})
 		return
 	}
 
+	if tok.User.ChildMode {
+		c.JSON(http.StatusForbidden, gin.H{"Error": "儿童账号请使用 Nowen Video 网页端"})
+		return
+	}
 	authHdr := parseEmbyAuthHeader(c.GetHeader("X-Emby-Authorization"))
 	embyUser := h.buildEmbyUser(tok.User.ID, tok.User.Username, tok.User.Role == "admin")
 	sess := SessionInfo{

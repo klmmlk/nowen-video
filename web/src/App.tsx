@@ -1,11 +1,14 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { lazy, Suspense, useEffect } from 'react'
+import { Fragment, lazy, Suspense, useEffect } from 'react'
 import { useAuthStore } from '@/stores/auth'
 import { useServerProfileStore } from '@/stores/serverProfile'
 import { ToastProvider } from '@/components/Toast'
 import { DialogProvider } from '@/components/Dialog'
 import { Toaster } from 'react-hot-toast'
+import { ViewingPreferenceBridge } from '@/components/ViewingPreferences'
+import DeviceSessionBridge from '@/components/DeviceSessionBridge'
 import Layout from '@/components/Layout'
+import PageLoader from '@/components/PageLoader'
 import TitleBar from '@/components/TitleBar'
 import CapabilityAdminGuard from '@/components/CapabilityAdminGuard'
 import PlaybackHistoryBridge from '@/components/PlaybackHistoryBridge'
@@ -35,6 +38,11 @@ const BrowsePage = lazy(() => import('@/pages/BrowsePage'))
 const PersonDetailPage = lazy(() => import('@/pages/PersonDetailPage'))
 const CollectionsPage = lazy(() => import('@/pages/CollectionsPage'))
 const CollectionDetailPage = lazy(() => import('@/pages/CollectionDetailPage'))
+const DeviceApprovalPage = lazy(() => import('@/pages/DeviceApprovalPage'))
+const CloudflareLogin = lazy(() => import('@/cloudflare/CloudflareLogin'))
+const CloudflareLibrary = lazy(() => import('@/cloudflare/CloudflareLibrary'))
+const demoMode = import.meta.env.MODE === 'demo'
+const cloudflareMode = import.meta.env.MODE === 'cloudflare'
 
 function ServerProfileLoader() {
   const load = useServerProfileStore((state) => state.load)
@@ -42,27 +50,6 @@ function ServerProfileLoader() {
     void load()
   }, [load])
   return null
-}
-
-function PageLoader() {
-  return (
-    <div
-      className="flex min-h-[60vh] items-center justify-center px-6"
-      role="status"
-      aria-live="polite"
-      aria-label="页面加载中"
-    >
-      <div className="flex flex-col items-center gap-3">
-        <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-surface-soft)] shadow-[var(--nv-shadow-card)]">
-          <span
-            className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--nv-border-default)] border-t-[var(--nv-action-primary)] motion-reduce:animate-none"
-            aria-hidden="true"
-          />
-        </div>
-        <span className="text-sm font-medium text-[var(--nv-text-tertiary)]">加载中...</span>
-      </div>
-    </div>
-  )
 }
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -74,7 +61,10 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (user?.must_change_pwd && window.location.pathname !== '/force-change-password') {
     return <Navigate to="/force-change-password" replace />
   }
-  return <>{children}</>
+  if (user?.child_mode && ['/admin','/files','/preprocess','/stats','/playlists','/person/','/collections'].some((path) => window.location.pathname.startsWith(path))) {
+    return <Navigate to="/" replace />
+  }
+  return <Fragment key={`${user?.id}:${user?.role}:${user?.child_mode}`}>{children}</Fragment>
 }
 
 function CapabilityRoute({
@@ -101,6 +91,22 @@ function ForceChangePasswordRoute() {
   return <ForceChangePasswordPage />
 }
 
+function AdminRoute() {
+  const user = useAuthStore((state) => state.user)
+  return user?.role === 'admin' && !user.child_mode ? <AdminPage /> : <Navigate to="/" replace />
+}
+
+function DeviceApprovalRoute() {
+  const identity = useAuthStore(state => `${state.user?.id}:${state.user?.role}:${state.user?.child_mode}`)
+  return (
+    <div className="nv-auth-scroll">
+      <main className="w-full max-w-3xl">
+        <DeviceApprovalPage key={identity} />
+      </main>
+    </div>
+  )
+}
+
 export default function App() {
   return (
     <ToastProvider>
@@ -119,6 +125,8 @@ export default function App() {
           }}
         >
           <ServerProfileLoader />
+          <ViewingPreferenceBridge />
+          <DeviceSessionBridge />
           <CapabilityAdminGuard />
           <DesktopServerPicker />
           <DesktopEventBinder />
@@ -130,8 +138,9 @@ export default function App() {
             <div className="nv-app-body min-h-0 flex-1 overflow-hidden">
               <Suspense fallback={<PageLoader />}>
                 <Routes>
-                  <Route path="/login" element={<LoginPage />} />
-                  <Route path="/force-change-password" element={<ForceChangePasswordRoute />} />
+                  <Route path="/login" element={cloudflareMode ? <CloudflareLogin /> : demoMode ? <Navigate to="/" replace /> : <LoginPage />} />
+                  <Route path="/pair" element={demoMode || cloudflareMode ? <Navigate to="/" replace /> : <DeviceApprovalRoute />} />
+                  <Route path="/force-change-password" element={demoMode || cloudflareMode ? <Navigate to="/" replace /> : <ForceChangePasswordRoute />} />
 
                   <Route
                     path="/play/:id"
@@ -154,6 +163,7 @@ export default function App() {
                     <Route path="browse" element={<BrowsePage />} />
                     <Route path="search" element={<SearchPage />} />
                     <Route path="my" element={<MyPage />} />
+                    {cloudflareMode && <Route path="manage-library" element={<CloudflareLibrary />} />}
 
                     <Route path="library/:id" element={<LibraryPage />} />
                     <Route path="media/:id" element={<MediaDetailPage />} />
@@ -165,17 +175,17 @@ export default function App() {
                     <Route path="favorites" element={<FavoritesPage />} />
                     <Route path="history" element={<HistoryPage />} />
                     <Route path="playlists" element={<PlaylistsPage />} />
-                    <Route path="profile" element={<ProfilePage />} />
-                    <Route path="stats" element={<StatsPage />} />
+                    <Route path="profile" element={demoMode || cloudflareMode ? <Navigate to="/my" replace /> : <ProfilePage />} />
+                    <Route path="stats" element={cloudflareMode ? <Navigate to="/my" replace /> : <StatsPage />} />
 
-                    <Route path="admin" element={<AdminPage />} />
-                    <Route path="files" element={<FileManagerPage />} />
+                    <Route path="admin" element={<AdminRoute />} />
+                    <Route path="files" element={cloudflareMode ? <Navigate to="/manage-library" replace /> : demoMode ? <Navigate to="/" replace /> : <FileManagerPage />} />
                     <Route path="scrape" element={<Navigate to="/files?tab=scrape" replace />} />
 
                     <Route
                       path="preprocess"
                       element={
-                        <CapabilityRoute capability="preprocess" fallback="/admin#dashboard">
+                        <CapabilityRoute capability="preprocess" fallback="/admin">
                           <PreprocessLayout />
                         </CapabilityRoute>
                       }
@@ -186,7 +196,7 @@ export default function App() {
                     <Route
                       path="subtitle-preprocess"
                       element={
-                        <CapabilityRoute capability="preprocess" fallback="/admin#dashboard">
+                        <CapabilityRoute capability="preprocess" fallback="/admin">
                           <Navigate to="/preprocess/subtitle" replace />
                         </CapabilityRoute>
                       }

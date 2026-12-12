@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git add *)",
+      "Bash(git commit -m '修复安卓端剧集详情页 404 问题：区分 series/media 类型路由 *)",
+      "Bash(git push *)"
+    ]
+  }
+}

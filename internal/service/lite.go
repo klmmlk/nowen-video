@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"github.com/nowen-video/nowen-video/internal/config"
+	"github.com/nowen-video/nowen-video/internal/model"
 	"github.com/nowen-video/nowen-video/internal/repository"
 	"go.uber.org/zap"
 )
@@ -57,6 +58,9 @@ func NewLiteServices(repos *repository.Repositories, cfg *config.Config, logger 
 
 	nfoService := NewNFOService(logger)
 	metadata.SetNFOService(nfoService)
+	scanner.SetCastImporter(func(m *model.Media) { metadata.ImportCastFromNFO(m) })
+	scanner.SetSeriesCastImporter(func(ser *model.Series) { metadata.ImportSeriesCastFromNFO(ser) })
+	go metadata.BackfillCastFromNFO()
 
 	vfsManager := NewVFSManager(logger)
 	scanner.SetVFSManager(vfsManager)
@@ -149,6 +153,7 @@ func NewLiteServices(repos *repository.Repositories, cfg *config.Config, logger 
 	streamService := NewStreamService(repos.Media, repos.Series, mediaExecution, cfg, logger)
 	streamService.SetSettingRepo(repos.SystemSetting)
 	streamService.SetVFSManager(vfsManager)
+	streamService.SetScanner(scanner)
 
 	svcs := &Services{
 		User:                NewUserService(repos.User, repos.AuditLog, cfg, logger),
@@ -164,7 +169,7 @@ func NewLiteServices(repos *repository.Repositories, cfg *config.Config, logger 
 		Playlist:            NewPlaylistService(repos.Playlist, logger),
 		Recommend:           recommendService,
 		Bookmark:            NewBookmarkService(repos.Bookmark, repos.Media, logger),
-		Permission:          NewPermissionService(repos.UserPermission, repos.ContentRating, repos.WatchHistory, logger),
+		Permission:          NewPermissionService(repos.UserPermission, repos.ContentRating, repos.WatchHistory, logger, repos.DB()),
 		FileWatcher:         fileWatcher,
 		NFO:                 nfoService,
 		Stats:               statsService,

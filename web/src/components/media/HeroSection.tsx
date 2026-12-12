@@ -1,15 +1,22 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
+import { useAuthStore } from '@/stores/auth'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { streamApi } from '@/api'
 import { usePosterVersion } from '@/stores/mediaRefresh'
 import { useToast } from '@/components/Toast'
-import { Button, Tag, buttonClassName } from '@/components/design-system'
+import { Button, buttonClassName, Modal, ModalBody, ModalHeader } from '@/components/design-system'
+import CommentSection from '@/components/CommentSection'
+import { commentApi } from '@/api'
 import { HeroContent, MediaArtwork } from '@/ui'
 import { useTranslation } from '@/i18n'
-import { formatDuration, formatDurationShort, formatTime } from '@/utils/format'
+import { episodeLabel, resumePosition } from '@/utils/viewing'
+import { formatDuration, formatDurationShort, getDisplayDurationSeconds } from '@/utils/format'
 import type { Media, MediaPlayInfo, Playlist, WatchHistory } from '@/types'
 import {
+  Captions,
+  Cpu,
+  ExternalLink,
+  MessageSquare,
   Check,
   ChevronRight,
   Clapperboard,
@@ -21,12 +28,15 @@ import {
   Pencil,
   Play,
   RefreshCw,
+  ShieldCheck,
   Share2,
   Star,
   Trash2,
   Unlink,
 } from 'lucide-react'
 import clsx from 'clsx'
+import DetailActionMenu from './DetailActionMenu'
+import FamilyRatingPopover, { familyRatingLabel, useSavedFamilyRating } from './FamilyRatingMenu'
 
 interface HeroSectionProps {
   media: Media
@@ -36,6 +46,12 @@ interface HeroSectionProps {
   playlists: Playlist[]
   scraping: boolean
   isAdmin: boolean
+  /** 字幕来源数；null=加载中（不显示），0=无字幕 */
+  subtitleCount?: number | null
+  onSubtitleClick?: () => void
+  /** 技术信息入口：label 如 “1080p · H.264”，点击由页面打开详情弹层 */
+  techLabel?: string
+  onShowTech?: () => void
   posterVersion?: number
   onFavorite: () => void
   onScrape?: () => void
@@ -50,99 +66,7 @@ interface HeroSectionProps {
   onTranscode?: () => void
 }
 
-const menuClassName = 'fixed z-[calc(var(--nv-z-dropdown)+1)] min-w-[230px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto rounded-[var(--nv-radius-popover)] border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)] py-1 shadow-[var(--nv-shadow-elevated)] backdrop-blur-xl'
 const menuItemClassName = 'flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-[var(--nv-text-secondary)] transition-colors hover:bg-[var(--nv-bg-hover)] hover:text-[var(--nv-text-primary)] focus-visible:bg-[var(--nv-bg-hover)]'
-
-interface AnchoredMenuProps {
-  open: boolean
-  anchorRef: RefObject<HTMLElement>
-  ariaLabel: string
-  onClose: () => void
-  children: ReactNode
-}
-
-function AnchoredMenu({ open, anchorRef, ariaLabel, onClose, children }: AnchoredMenuProps) {
-  const menuRef = useRef<HTMLDivElement>(null)
-  const [position, setPosition] = useState({ top: 0, left: 0, ready: false })
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPosition((current) => current.ready ? { ...current, ready: false } : current)
-      return
-    }
-
-    const updatePosition = () => {
-      const anchor = anchorRef.current
-      if (!anchor) return
-
-      const rect = anchor.getBoundingClientRect()
-      const menuWidth = menuRef.current?.offsetWidth || 230
-      const menuHeight = menuRef.current?.offsetHeight || 300
-      const viewportWidth = window.innerWidth
-      const viewportHeight = window.innerHeight
-      const edge = 12
-      const gap = 8
-
-      let left = rect.left
-      if (left + menuWidth > viewportWidth - edge) left = rect.right - menuWidth
-      left = Math.max(edge, Math.min(left, viewportWidth - menuWidth - edge))
-
-      let top = rect.bottom + gap
-      const roomBelow = viewportHeight - rect.bottom - edge
-      const roomAbove = rect.top - edge
-      if (roomBelow < menuHeight + gap && roomAbove > roomBelow) {
-        top = rect.top - menuHeight - gap
-      }
-      top = Math.max(edge, Math.min(top, viewportHeight - menuHeight - edge))
-
-      setPosition({ top, left, ready: true })
-    }
-
-    updatePosition()
-    const frame = window.requestAnimationFrame(updatePosition)
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-
-    window.addEventListener('resize', updatePosition)
-    window.addEventListener('scroll', updatePosition, true)
-    window.addEventListener('keydown', handleKeyDown)
-
-    return () => {
-      window.cancelAnimationFrame(frame)
-      window.removeEventListener('resize', updatePosition)
-      window.removeEventListener('scroll', updatePosition, true)
-      window.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [anchorRef, onClose, open])
-
-  if (!open || typeof document === 'undefined') return null
-
-  return createPortal(
-    <>
-      <button
-        type="button"
-        className="fixed inset-0 z-[var(--nv-z-dropdown)] cursor-default bg-transparent"
-        onClick={onClose}
-        aria-label="关闭菜单"
-      />
-      <div
-        ref={menuRef}
-        className={menuClassName}
-        role="menu"
-        aria-label={ariaLabel}
-        style={{
-          top: position.top,
-          left: position.left,
-          visibility: position.ready ? 'visible' : 'hidden',
-        }}
-      >
-        {children}
-      </div>
-    </>,
-    document.body,
-  )
-}
 
 function getBackdropUrl(media: Media, version?: number) {
   if (media.series_id) return streamApi.getSeriesBackdropUrl(media.series_id, version)
@@ -158,12 +82,15 @@ function getBackdropFallbackUrl(media: Media, version?: number) {
 
 export default function HeroSection({
   media,
-  playInfo,
   isFavorited,
   watchProgress,
   playlists,
   scraping,
   isAdmin,
+  subtitleCount = null,
+  onSubtitleClick,
+  techLabel,
+  onShowTech,
   posterVersion,
   onFavorite,
   onAddToPlaylist,
@@ -176,12 +103,24 @@ export default function HeroSection({
 }: HeroSectionProps) {
   const assetRefreshVersion = usePosterVersion()
   const toast = useToast()
-  const { t } = useTranslation()
+  const { t, locale } = useTranslation()
+  const childMode = useAuthStore((state) => state.user?.child_mode ?? false)
   const [imgLoaded, setImgLoaded] = useState(false)
   const [failedBackdropKey, setFailedBackdropKey] = useState<string | null>(null)
-  const [showPlaylistMenu, setShowPlaylistMenu] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
-  const playlistButtonRef = useRef<HTMLButtonElement>(null)
+  const [showRating, setShowRating] = useState(false)
+  const [showComments, setShowComments] = useState(false)
+  const [commentSummary, setCommentSummary] = useState<{ total: number; avgRating: number; ratingCount: number } | null>(null)
+  useEffect(() => {
+    setCommentSummary(null)
+    if (import.meta.env.MODE === 'cloudflare') return
+    let cancelled = false
+    void commentApi.listByMedia(media.id, 1, 1).then((res) => {
+      if (!cancelled) setCommentSummary({ total: res.data.total, avgRating: res.data.avg_rating, ratingCount: res.data.rating_count })
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [media.id])
+  const [savedRating, setSavedRating] = useSavedFamilyRating(media.id, isAdmin && !childMode)
   const moreButtonRef = useRef<HTMLButtonElement>(null)
   const effectivePosterVersion = posterVersion === undefined
     ? (assetRefreshVersion || undefined)
@@ -201,29 +140,25 @@ export default function HeroSection({
 
   const handleAddToPlaylist = (playlistId: string) => {
     onAddToPlaylist(playlistId)
-    setShowPlaylistMenu(false)
+    setShowMoreMenu(false)
   }
 
   const title = media.media_type === 'episode'
     ? (media.episode_title || t('hero.episodeNum', { num: String(media.episode_num) }))
     : media.title
 
-  const isResume = !!watchProgress && !watchProgress.completed && watchProgress.position > 0
-  const watchDuration = watchProgress?.duration || media.duration || 0
-  const watchPercent = watchProgress && watchDuration > 0
-    ? Math.min(100, Math.max(0, Math.round((watchProgress.position / watchDuration) * 100)))
-    : 0
+  const isResume = !!watchProgress && resumePosition(watchProgress) > 0
+  // 展示用时长：文件实际时长（秒）优先，缺失时用刮削片长（分钟）换算。
+  // 详情区用同一值，不再各说各话。
+  const displaySeconds = getDisplayDurationSeconds(media.duration, media.runtime)
   const playLabel = isResume
     ? t('hero.continuePlayAt', { time: formatDurationShort(watchProgress.position) })
     : t('media.play')
 
-  const playStatus = playInfo
-    ? playInfo.is_strm
-      ? { label: 'STRM 远程流', tone: 'neutral' as const }
-      : playInfo.can_direct_play
-        ? { label: t('hero.directPlay'), tone: 'success' as const }
-        : { label: t('hero.needTranscode'), tone: 'warning' as const }
-    : null
+  const genreList = (media.genres || '').split(',').map((value) => value.trim()).filter(Boolean)
+
+  const [overviewExpanded, setOverviewExpanded] = useState(false)
+  const isLongOverview = (media.overview?.length || 0) > 200
 
   const episodeEyebrow = media.media_type === 'episode' && media.series_id ? (
     <Link
@@ -233,7 +168,7 @@ export default function HeroSection({
       <span className="truncate">{media.series?.title || media.title}</span>
       <ChevronRight size={14} aria-hidden="true" />
       <span className="shrink-0 text-[var(--nv-action-muted-hover)]">
-        S{String(media.season_num).padStart(2, '0')}E{String(media.episode_num).padStart(2, '0')}
+        {episodeLabel(media.season_num, media.episode_num, locale)}
       </span>
     </Link>
   ) : undefined
@@ -258,17 +193,10 @@ export default function HeroSection({
         {playLabel}
       </Link>
 
-      {media.trailer_url && onShowTrailer && (
-        <Button variant="secondary" size="lg" onClick={onShowTrailer}>
-          <Clapperboard size={17} aria-hidden="true" />
-          {t('media.trailer')}
-        </Button>
-      )}
 
       <Button
         variant="secondary"
         size="lg"
-        iconOnly
         onClick={onFavorite}
         className={isFavorited ? 'border-[var(--nv-border-hover)] bg-[var(--nv-bg-active)] text-[var(--nv-action-muted-hover)]' : undefined}
         title={isFavorited ? t('media.removeFavorite') : t('media.addFavorite')}
@@ -276,44 +204,8 @@ export default function HeroSection({
         aria-pressed={isFavorited}
       >
         <Heart size={19} fill={isFavorited ? 'currentColor' : 'none'} aria-hidden="true" />
+        {isFavorited ? t('media.removeFavorite') : t('nav.favorites')}
       </Button>
-
-      <Button
-        ref={playlistButtonRef}
-        variant="secondary"
-        size="lg"
-        iconOnly
-        onClick={() => {
-          setShowPlaylistMenu((value) => !value)
-          setShowMoreMenu(false)
-        }}
-        title={t('hero.addToPlaylist')}
-        aria-label={t('hero.addToPlaylist')}
-        aria-expanded={showPlaylistMenu}
-        aria-haspopup="menu"
-      >
-        <ListPlus size={19} aria-hidden="true" />
-      </Button>
-
-      <AnchoredMenu
-        open={showPlaylistMenu}
-        anchorRef={playlistButtonRef}
-        ariaLabel={t('hero.playlists')}
-        onClose={() => setShowPlaylistMenu(false)}
-      >
-        <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--nv-text-tertiary)]">{t('hero.playlists')}</div>
-        {playlists.length === 0 ? (
-          <div className="px-3 py-3 text-sm text-[var(--nv-text-tertiary)]">{t('hero.noPlaylists')}</div>
-        ) : playlists.map((playlist) => (
-          <button key={playlist.id} onClick={() => handleAddToPlaylist(playlist.id)} className={menuItemClassName} role="menuitem">
-            <ListPlus size={14} aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate">{playlist.name}</span>
-            {playlist.items?.some((playlistItem) => playlistItem.media_id === media.id) && (
-              <Check size={14} className="text-[var(--nv-action-muted-hover)]" aria-hidden="true" />
-            )}
-          </button>
-        ))}
-      </AnchoredMenu>
 
       <Button
         ref={moreButtonRef}
@@ -322,7 +214,6 @@ export default function HeroSection({
         iconOnly
         onClick={() => {
           setShowMoreMenu((value) => !value)
-          setShowPlaylistMenu(false)
         }}
         title={t('hero.moreActions')}
         aria-label={t('hero.moreActions')}
@@ -332,15 +223,53 @@ export default function HeroSection({
         <MoreHorizontal size={19} aria-hidden="true" />
       </Button>
 
-      <AnchoredMenu
+      <DetailActionMenu
         open={showMoreMenu}
         anchorRef={moreButtonRef}
         ariaLabel={t('hero.moreActions')}
         onClose={() => setShowMoreMenu(false)}
       >
+        <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--nv-text-tertiary)]">{t('hero.viewingActions')}</div>
+        {isResume && <Link to={`/play/${media.id}?start=0`} className={menuItemClassName} role="menuitem">从头播放</Link>}
+        {media.trailer_url && onShowTrailer && <button onClick={() => { onShowTrailer(); setShowMoreMenu(false) }} className={menuItemClassName} role="menuitem"><Clapperboard size={14} aria-hidden="true" />{t('media.trailer')}</button>}
+        <button
+          onClick={() => {
+            navigator.clipboard.writeText(window.location.href)
+              .then(() => toast.success(t('hero.linkCopied')))
+              .catch(() => {})
+            setShowMoreMenu(false)
+          }}
+          className={menuItemClassName}
+          role="menuitem"
+        >
+          <Share2 size={14} aria-hidden="true" /> {t('hero.shareLink')}
+        </button>
+        {!childMode && (
+          <>
+            <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--nv-text-tertiary)]">{t('hero.addToPlaylist')}</div>
+            {playlists.length === 0 ? (
+              <div className="px-3 py-2.5 text-sm text-[var(--nv-text-tertiary)]">{t('hero.noPlaylists')}</div>
+            ) : playlists.map((playlist) => (
+              <button key={playlist.id} onClick={() => handleAddToPlaylist(playlist.id)} className={menuItemClassName} role="menuitem">
+                <ListPlus size={14} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{playlist.name}</span>
+                {playlist.items?.some((playlistItem) => playlistItem.media_id === media.id) && (
+                  <Check size={14} className="text-[var(--nv-action-muted-hover)]" aria-hidden="true" />
+                )}
+              </button>
+            ))}
+          </>
+        )}
         {isAdmin && (
           <>
             <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--nv-text-tertiary)]">{t('hero.mediaManagement')}</div>
+            {!childMode && (
+              <button onClick={() => { setShowMoreMenu(false); setShowRating(true) }} className={menuItemClassName} role="menuitem">
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{familyRatingLabel(savedRating)}</span>
+                {savedRating === '' && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ background: 'var(--nv-status-warning)' }} />}
+              </button>
+            )}
             <button onClick={() => { onManualMatch?.(); setShowMoreMenu(false) }} className={menuItemClassName} role="menuitem">
               <Link2 size={14} aria-hidden="true" /> {t('hero.manualMatch')}
             </button>
@@ -357,25 +286,35 @@ export default function HeroSection({
             <button onClick={() => { onDelete?.(); setShowMoreMenu(false) }} className={clsx(menuItemClassName, 'text-[var(--nv-status-danger)] hover:text-[var(--nv-status-danger)]')} role="menuitem">
               <Trash2 size={14} aria-hidden="true" /> {t('hero.deleteMedia')}
             </button>
-            <div className="mx-3 my-1 h-px bg-[var(--nv-border-subtle)]" />
+            <button onClick={() => { copyFilePath(); setShowMoreMenu(false) }} className={menuItemClassName} role="menuitem">
+              <Copy size={14} aria-hidden="true" /> {t('hero.copyFilePath')}
+            </button>
           </>
         )}
-        <button onClick={() => { copyFilePath(); setShowMoreMenu(false) }} className={menuItemClassName} role="menuitem">
-          <Copy size={14} aria-hidden="true" /> {t('hero.copyFilePath')}
-        </button>
-        <button
-          onClick={() => {
-            navigator.clipboard.writeText(window.location.href)
-              .then(() => toast.success(t('hero.linkCopied')))
-              .catch(() => {})
-            setShowMoreMenu(false)
-          }}
-          className={menuItemClassName}
-          role="menuitem"
-        >
-          <Share2 size={14} aria-hidden="true" /> {t('hero.shareLink')}
-        </button>
-      </AnchoredMenu>
+      </DetailActionMenu>
+
+      <Modal open={showComments} onClose={() => setShowComments(false)} size="md" ariaLabel="评价">
+        <ModalHeader
+          title="评价"
+          description={commentSummary && commentSummary.total > 0 ? `${commentSummary.total} 条评价${commentSummary.ratingCount > 0 ? ` · ${commentSummary.avgRating.toFixed(1)} 分` : ''}` : '暂无评价 · 可评分或留言'}
+          onClose={() => setShowComments(false)}
+        />
+        <ModalBody>
+          <CommentSection mediaId={media.id} embedded onSummaryChange={setCommentSummary} />
+        </ModalBody>
+      </Modal>
+
+      {isAdmin && !childMode && (
+        <FamilyRatingPopover
+          id={media.id}
+          mpaa={media.mpaa}
+          tmdbRatingData={media.tmdb_rating_data}
+          open={showRating}
+          anchorRef={moreButtonRef}
+          onClose={() => setShowRating(false)}
+          onConfirmedChange={setSavedRating}
+        />
+      )}
     </>
   )
 
@@ -408,8 +347,8 @@ export default function HeroSection({
         <div className="absolute inset-0 opacity-90" style={{ background: 'radial-gradient(circle at 78% 15%, var(--nv-ambient-purple-soft), transparent 32rem)' }} />
       </div>
 
-      <div className="nv-detail-hero-inner relative mx-auto grid min-h-[clamp(28rem,48vw,42rem)] w-full max-w-[var(--nv-content-max)] items-end gap-6 px-[var(--nv-page-gutter)] pb-8 pt-24 sm:grid-cols-[12rem_minmax(0,1fr)] sm:pb-10 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-8">
-        <div className="hidden sm:block">
+      <div className="nv-detail-hero-inner relative mx-auto grid w-full max-w-[var(--nv-content-max)] items-end gap-6 px-[var(--nv-page-gutter)] pb-8 pt-24 sm:grid-cols-[12rem_minmax(0,1fr)] sm:pb-10 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-8">
+        <div className="nv-detail-poster-slot">
           <MediaArtwork
             src={streamApi.getPosterUrl(media.id, effectivePosterVersion)}
             alt={media.title}
@@ -433,33 +372,101 @@ export default function HeroSection({
                 </span>
               )}
               {media.year > 0 && <span>{media.year}</span>}
-              {media.duration > 0 && <span>{formatDuration(media.duration)}</span>}
-              {media.resolution && <Tag tone="quality">{media.resolution}</Tag>}
-              {media.genres && media.genres.split(',').slice(0, 3).map((genre) => (
+              {displaySeconds > 0 && <span>{formatDuration(displaySeconds)}</span>}
+              {genreList.map((genre) => (
                 <Link
                   key={genre}
-                  to={`/search?q=${encodeURIComponent(genre.trim())}`}
-                  className="transition-opacity hover:opacity-80"
+                  to={`/search?q=${encodeURIComponent(genre)}`}
+                  className="rounded-full border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)]/65 px-2.5 py-0.5 text-xs text-[var(--nv-text-primary)]/85 backdrop-blur-sm transition-colors hover:border-[var(--nv-border-hover)] hover:text-[var(--nv-text-primary)]"
                 >
-                  <Tag>{genre.trim()}</Tag>
+                  {genre}
                 </Link>
               ))}
-              {media.video_codec && <Tag>{media.video_codec}</Tag>}
-              {playStatus && <Tag tone={playStatus.tone}>{playStatus.label}</Tag>}
-              {media.country && <span>{media.country}</span>}
+              {(subtitleCount !== null || onShowTech || commentSummary || media.tmdb_id > 0 || media.douban_id || media.bangumi_id > 0) && (
+                <div className="flex w-full flex-wrap items-center gap-2">
+                  {subtitleCount !== null && (() => {
+                    const label = subtitleCount > 0 ? `字幕 ${subtitleCount}` : '无字幕'
+                    const cls = 'inline-flex items-center gap-1 rounded-full border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)]/65 px-2.5 py-0.5 text-xs text-[var(--nv-text-primary)]/85 backdrop-blur-sm'
+                    const body = (<><Captions size={12} aria-hidden="true" />{label}</>)
+                    return onSubtitleClick ? (
+                      <button
+                        type="button"
+                        onClick={onSubtitleClick}
+                        title={subtitleCount > 0 ? '管理字幕' : '搜索字幕'}
+                        className={clsx(cls, 'transition-colors hover:border-[var(--nv-border-hover)] hover:text-[var(--nv-text-primary)]')}
+                      >
+                        {body}
+                      </button>
+                    ) : (
+                      <span className={cls} title="播放时可选择或关闭字幕">{body}</span>
+                    )
+                  })()}
+                  {onShowTech && (
+                    <button
+                      type="button"
+                      onClick={onShowTech}
+                      title="查看技术信息"
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)]/65 px-2.5 py-0.5 text-xs text-[var(--nv-text-primary)]/85 backdrop-blur-sm transition-colors hover:border-[var(--nv-border-hover)] hover:text-[var(--nv-text-primary)]"
+                    >
+                      <Cpu size={12} aria-hidden="true" />
+                      {techLabel || '技术信息'}
+                    </button>
+                  )}
+                  {commentSummary && (
+                    <button
+                      type="button"
+                      onClick={() => setShowComments(true)}
+                      title="查看或发表评价"
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)]/65 px-2.5 py-0.5 text-xs text-[var(--nv-text-primary)]/85 backdrop-blur-sm transition-colors hover:border-[var(--nv-border-hover)] hover:text-[var(--nv-text-primary)]"
+                    >
+                      <MessageSquare size={12} aria-hidden="true" />
+                      {commentSummary.total > 0 ? `评价 ${commentSummary.total}` : '写评价'}
+                    </button>
+                  )}
+                  {media.tmdb_id > 0 && (
+                    <a
+                      href={`https://www.themoviedb.org/${media.media_type === 'episode' ? 'tv' : 'movie'}/${media.tmdb_id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)]/65 px-2.5 py-0.5 text-xs text-[var(--nv-text-primary)]/85 backdrop-blur-sm transition-colors hover:border-[var(--nv-border-hover)] hover:text-[var(--nv-text-primary)]"
+                    >
+                      TMDb #{media.tmdb_id}
+                      <ExternalLink size={10} aria-hidden="true" />
+                    </a>
+                  )}
+                  {media.douban_id && (
+                    <a
+                      href={`https://movie.douban.com/subject/${media.douban_id}/`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)]/65 px-2.5 py-0.5 text-xs text-[var(--nv-text-primary)]/85 backdrop-blur-sm transition-colors hover:border-[var(--nv-border-hover)] hover:text-[var(--nv-text-primary)]"
+                    >
+                      豆瓣 #{media.douban_id}
+                      <ExternalLink size={10} aria-hidden="true" />
+                    </a>
+                  )}
+                  {media.bangumi_id > 0 && (
+                    <a
+                      href={`https://bgm.tv/subject/${media.bangumi_id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-[var(--nv-border-default)] bg-[var(--nv-bg-elevated)]/65 px-2.5 py-0.5 text-xs text-[var(--nv-text-primary)]/85 backdrop-blur-sm transition-colors hover:border-[var(--nv-border-hover)] hover:text-[var(--nv-text-primary)]"
+                    >
+                      Bangumi #{media.bangumi_id}
+                      <ExternalLink size={10} aria-hidden="true" />
+                    </a>
+                  )}
+                </div>
+              )}
             </>
           )}
           overview={media.overview || undefined}
-          supplemental={watchProgress && watchDuration > 0 ? (
-            <div className="nv-detail-hero-watch-progress" aria-label={`已观看 ${watchPercent}%`}>
-              <div className="nv-detail-hero-watch-progress-label">
-                上次观看至 {formatTime(watchProgress.position)} / {formatTime(watchDuration)}
-              </div>
-              <div className="nv-detail-hero-watch-progress-track">
-                <span style={{ width: `${watchPercent}%` }} />
-              </div>
-            </div>
-          ) : undefined}
+          overviewToggle={isLongOverview ? {
+            expanded: overviewExpanded,
+            onToggle: () => setOverviewExpanded((value) => !value),
+            expandLabel: t('mediaInfo.expandAll'),
+            collapseLabel: t('mediaInfo.collapse'),
+          } : undefined}
           actions={heroActions}
         />
       </div>

@@ -30,11 +30,14 @@ func buildRouter(
 	if !cfg.App.Debug {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	r := gin.Default()
+	r := gin.New()
+	r.Use(middleware.RequestLoggerWithLevel(gin.DefaultWriter, cfg.Logging.Level), gin.Recovery())
 	corsOrigins := append([]string{
 		"tauri://localhost",
 		"http://tauri.localhost",
 		"https://tauri.localhost",
+		"http://localhost:28889",
+		"http://127.0.0.1:28889",
 	}, cfg.App.CORSOrigins...)
 	r.Use(middleware.CORS(corsOrigins...))
 	r.Use(middleware.Security())
@@ -47,8 +50,8 @@ func buildRouter(
 	if cfg.Secrets.JWTSecret == "" {
 		logger.Fatal("JWT Secret 未配置或自动生成失败，无法启动")
 	}
-	jwtMiddleware := middleware.JWTAuthWithValidator(cfg.Secrets.JWTSecret, services.Auth.ValidateTokenVersion)
-	jwtRefreshMiddleware := middleware.JWTAuthAllowExpired(cfg.Secrets.JWTSecret, services.Auth.ValidateTokenVersion)
+	jwtMiddleware := middleware.JWTAuthWithValidator(cfg.Secrets.JWTSecret, services.Auth.ValidateTokenVersion, services.Auth.ValidateDeviceSession)
+	jwtRefreshMiddleware := middleware.JWTAuthAllowExpired(cfg.Secrets.JWTSecret, services.Auth.ValidateTokenVersion, services.Auth.ValidateDeviceSession)
 	profileRuntime := serverprofile.NewLiteRuntime(cfg)
 	executionRepo := repository.NewTranscodeExecutionRepo(repos.DB())
 	taskCenterService := service.NewTaskCenterService(
@@ -96,7 +99,7 @@ func buildRouter(
 	mediaAnalysisHandler := handler.NewMediaAnalysisHandler(mediaAnalysisService, logger)
 
 	startMaintenanceJobs(repos)
-	registerPublicRoutes(r, cfg, handlers, profileRuntime, appVer, jwtMiddleware, jwtRefreshMiddleware)
+	registerPublicRoutes(r, cfg, handlers, profileRuntime, appVer, jwtMiddleware, jwtRefreshMiddleware, handler.ChildAccessGate(repos.DB()))
 	registerCoreAPI(r, cfg, services, handlers, playbackPlanHandler, playbackSessionHandler, mediaAnalysisHandler, mediaAnalysisService, repos, jwtMiddleware)
 	registerAdminAPI(r, cfg, handlers, taskCenterHandler, runtimeHistoryHandler, jwtMiddleware)
 	r.POST("/api/admin/tasks/:kind/:id/:action", jwtMiddleware, middleware.AdminOnly(), taskCenterHandler.Action)
@@ -133,12 +136,7 @@ func buildRouter(
 	r.GET("/pulse/*path", redirectLegacyPulse)
 
 	r.Static("/assets", cfg.App.WebDir+"/assets")
-	r.NoRoute(func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
-		c.Header("Pragma", "no-cache")
-		c.Header("Expires", "0")
-		c.File(cfg.App.WebDir + "/index.html")
-	})
+	r.NoRoute(handler.SPAFallback(cfg.App.WebDir))
 	return r
 }
 
@@ -161,7 +159,9 @@ func registerPublicRoutes(
 	appVer string,
 	jwtMiddleware gin.HandlerFunc,
 	jwtRefreshMiddleware gin.HandlerFunc,
+	childGate gin.HandlerFunc,
 ) {
+	handlers.Auth.RegisterDevicePairing(r)
 	auth := r.Group("/api/auth")
 	auth.POST("/login", handlers.Auth.Login)
 	auth.GET("/status", handlers.Auth.Status)
@@ -222,7 +222,7 @@ func registerPublicRoutes(
 		c.Header("Expires", "0")
 		c.File(cfg.App.WebDir + "/sw.js")
 	})
-	r.GET("/api/ws", jwtMiddleware, handlers.WS.HandleWebSocket)
+	r.GET("/api/ws", jwtMiddleware, childGate, handlers.WS.HandleWebSocket)
 }
 
 func getLocalIPv4Addresses() []string {

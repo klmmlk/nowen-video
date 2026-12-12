@@ -17,34 +17,36 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Interests
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.HorizontalDivider
@@ -68,6 +70,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -156,6 +160,10 @@ class MobileSettingsViewModel @Inject constructor(
 
     fun setPictureInPictureEnabled(enabled: Boolean) = viewModelScope.launch {
         playerPreferencesStore.setPictureInPictureEnabled(enabled)
+    }
+
+    fun setAppLanguage(language: String) = viewModelScope.launch {
+        playerPreferencesStore.setAppLanguage(language)
     }
 
     fun setWifiOnly(enabled: Boolean) = viewModelScope.launch {
@@ -273,15 +281,16 @@ fun MobileSettingsScreen(
             },
         )
 
+        SettingsDestination.Language -> SettingsLanguagePanel(
+            selectedTag = player.appLanguage,
+            onBack = returnToDirectory,
+            onSelectLanguage = viewModel::setAppLanguage,
+        )
+
         SettingsDestination.About -> SettingsAboutPanel(
             onBack = returnToDirectory,
             versionName = packageVersionName(context),
             username = session.user?.username.orEmpty(),
-        )
-
-        else -> SettingsUnavailablePanel(
-            destination = destination!!,
-            onBack = returnToDirectory,
         )
     }
 
@@ -313,21 +322,21 @@ fun MobileSettingsScreen(
 }
 
 private enum class SettingsDestination(
-    val label: String,
+    val labelZh: String,
+    val labelEn: String,
     val icon: ImageVector,
-    val available: Boolean,
 ) {
-    Account("账号", Icons.Default.AccountCircle, true),
-    Language("语言", Icons.Default.Language, false),
-    Theme("主题", Icons.Default.Palette, false),
-    Library("媒体库", Icons.Default.FolderOpen, true),
-    Backup("备份与还原", Icons.Default.Backup, false),
-    Sync("同步", Icons.Default.CloudSync, false),
-    Interaction("交互", Icons.Default.Interests, true),
-    Player("播放器", Icons.Default.PlayCircle, true),
-    Danmaku("弹幕", Icons.Default.Subtitles, true),
-    Experimental("实验性", Icons.Default.Science, false),
-    About("关于", Icons.Default.Info, true),
+    Account("账号", "Account", Icons.Default.AccountCircle),
+    Library("媒体库", "Library & Downloads", Icons.Default.FolderOpen),
+    Language("语言", "Language", Icons.Default.Language),
+    Interaction("交互", "Gestures", Icons.Default.Interests),
+    Player("播放器", "Player", Icons.Default.PlayCircle),
+    Danmaku("弹幕", "Danmaku", Icons.Default.Subtitles),
+    About("关于", "About", Icons.Default.Info),
+    ;
+
+    val label: String
+        @Composable get() = tr(labelZh, labelEn)
 }
 
 private enum class SettingsPicker {
@@ -341,33 +350,53 @@ private fun SettingsDirectory(
     onSelect: (SettingsDestination) -> Unit,
 ) {
     SettingsScaffold(
-        title = "设置",
+        title = tr("设置", "Settings"),
         onBack = onBack,
     ) {
         item {
-            SettingsSectionHeader("通用")
+            SettingsSectionHeader(tr("通用", "General"))
             Spacer(Modifier.height(8.dp))
             SettingsDestinationRow(SettingsDestination.Account, onClick = { onSelect(SettingsDestination.Account) })
-            SettingsDestinationRow(SettingsDestination.Language, onClick = { onSelect(SettingsDestination.Language) })
-            SettingsDestinationRow(SettingsDestination.Theme, onClick = { onSelect(SettingsDestination.Theme) })
             SettingsDestinationRow(SettingsDestination.Library, onClick = { onSelect(SettingsDestination.Library) })
-            SettingsDestinationRow(SettingsDestination.Backup, onClick = { onSelect(SettingsDestination.Backup) })
-            SettingsDestinationRow(SettingsDestination.Sync, onClick = { onSelect(SettingsDestination.Sync) })
+            SettingsDestinationRow(SettingsDestination.Language, onClick = { onSelect(SettingsDestination.Language) })
             Spacer(Modifier.height(30.dp))
         }
         item {
-            SettingsSectionHeader("播放器")
+            SettingsSectionHeader(tr("播放器", "Playback"))
             Spacer(Modifier.height(8.dp))
             SettingsDestinationRow(SettingsDestination.Interaction, onClick = { onSelect(SettingsDestination.Interaction) })
             SettingsDestinationRow(SettingsDestination.Player, onClick = { onSelect(SettingsDestination.Player) })
             SettingsDestinationRow(SettingsDestination.Danmaku, onClick = { onSelect(SettingsDestination.Danmaku) })
-            SettingsDestinationRow(SettingsDestination.Experimental, onClick = { onSelect(SettingsDestination.Experimental) })
             Spacer(Modifier.height(30.dp))
         }
         item {
-            SettingsSectionHeader("关于")
+            SettingsSectionHeader(tr("关于", "About"))
             Spacer(Modifier.height(8.dp))
             SettingsDestinationRow(SettingsDestination.About, onClick = { onSelect(SettingsDestination.About) })
+        }
+    }
+}
+
+@Composable
+private fun SettingsLanguagePanel(
+    selectedTag: String,
+    onBack: () -> Unit,
+    onSelectLanguage: (String) -> Unit,
+) {
+    SettingsScaffold(title = tr("语言", "Language"), onBack = onBack) {
+        item {
+            SettingsSectionHeader(tr("界面语言", "Interface Language"))
+            Spacer(Modifier.height(8.dp))
+            AppLanguageOption.entries.forEach { option ->
+                val selected = option.tag == selectedTag
+                SettingsListRow(
+                    icon = Icons.Default.Language,
+                    title = tr(option.titleZh, option.titleEn),
+                    subtitle = tr(option.subtitleZh, option.subtitleEn),
+                    value = if (selected) tr("当前", "Active") else null,
+                    onClick = { onSelectLanguage(option.tag) },
+                )
+            }
         }
     }
 }
@@ -579,24 +608,6 @@ private fun SettingsAboutPanel(
 }
 
 @Composable
-private fun SettingsUnavailablePanel(
-    destination: SettingsDestination,
-    onBack: () -> Unit,
-) {
-    SettingsScaffold(title = destination.label, onBack = onBack) {
-        item {
-            Column(Modifier.padding(top = 32.dp)) {
-                Icon(destination.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-                Spacer(Modifier.height(16.dp))
-                Text("${destination.label}功能暂未开放", color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(7.dp))
-                Text("该入口已预留，后续版本会在这里提供对应设置。", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun SettingsScaffold(
     title: String,
     onBack: (() -> Unit)? = null,
@@ -604,8 +615,9 @@ internal fun SettingsScaffold(
 ) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 116.dp),
+            modifier = Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             item {
@@ -670,9 +682,8 @@ private fun SettingsDestinationRow(
     onClick: () -> Unit,
 ) {
     val subtitle = when (destination) {
-        SettingsDestination.Language -> "简体中文"
         SettingsDestination.Account -> "当前服务器账号"
-        else -> if (destination.available) null else "预留入口"
+        else -> null
     }
     SettingsListRow(
         icon = destination.icon,
@@ -705,10 +716,10 @@ internal fun SettingsListRow(
         enabled = onClick != null,
         modifier = Modifier
             .fillMaxWidth()
-            .height(rowHeight),
+            .heightIn(min = rowHeight),
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).align(Alignment.Center),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -722,7 +733,7 @@ internal fun SettingsListRow(
                 Text(title, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 subtitle?.takeIf(String::isNotBlank)?.let {
                     Spacer(Modifier.height(2.dp))
-                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             value?.let {
@@ -732,7 +743,7 @@ internal fun SettingsListRow(
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 10.dp),
+                    modifier = Modifier.padding(start = 10.dp).widthIn(max = 112.dp),
                 )
             }
             if (showChevron) {
@@ -753,7 +764,7 @@ internal fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(78.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 78.dp).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon?.let {
@@ -777,8 +788,6 @@ internal fun SettingsSwitchRow(
                 subtitle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.58f),
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(12.dp))
@@ -786,6 +795,7 @@ internal fun SettingsSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
+            modifier = Modifier.semantics { contentDescription = title },
         )
     }
 }

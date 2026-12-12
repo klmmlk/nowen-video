@@ -1,7 +1,9 @@
 /* Nowen Video · Hills Lite inspired media detail continuous information flow */
 
 .nv-media-detail-page {
+  --nv-detail-hero-height: clamp(360px, 37vw, 640px);
   width: 100%;
+  min-width: 0;
   min-height: 100%;
   margin: 0;
   color: var(--nv-text-primary);
@@ -107,7 +109,7 @@
 
 .nv-media-detail-page .nv-detail-hero {
   width: 100%;
-  min-height: clamp(500px, 58vh, 660px);
+  min-height: 0;
   margin: 0;
   overflow: hidden;
   border-bottom: 0;
@@ -126,38 +128,42 @@
 }
 
 .nv-media-detail-page .nv-detail-hero-inner {
-  min-height: clamp(500px, 58vh, 660px);
+  min-height: 0;
   max-width: none;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: end;
-  padding: clamp(150px, 20vh, 230px) var(--nv-page-gutter) 28px;
+  grid-template-columns: clamp(130px, 12vw, 190px) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(18px, 2vw, 32px);
+  padding: clamp(88px, 10vh, 124px) var(--nv-page-gutter) 20px;
 }
 
-.nv-media-detail-page .nv-detail-hero-inner > .hidden.sm\:block { display: none; }
+.nv-media-detail-page .nv-detail-poster-slot {
+  min-width: 0;
+  align-self: start;
+}
+
+.nv-media-detail-page .nv-detail-poster {
+  border: 1px solid var(--nv-border-default);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .24);
+}
 
 .nv-media-detail-page .nv-detail-hero .nv-hero-content {
-  max-width: min(720px, 58vw);
+  max-width: 720px;
   display: flex;
   flex-direction: column;
   color: var(--nv-text-primary);
 }
 
-/* Hills Lite puts the primary play/action strip before the editorial title. */
+/* 严格按 DOM 顺序排列：标题 -> 元信息 -> 简介 -> 操作按钮 */
 .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions {
-  order: 1;
-  gap: 5px;
-  margin: 0 0 9px;
+  gap: 8px;
+  margin: 18px 0 0;
 }
-.nv-media-detail-page .nv-detail-hero .nv-hero-content-eyebrow { order: 2; }
-.nv-media-detail-page .nv-detail-hero .nv-media-hero-title { order: 3; }
-.nv-media-detail-page .nv-detail-hero .nv-media-hero-subtitle { order: 4; }
-.nv-media-detail-page .nv-detail-hero .nv-media-hero-meta { order: 5; }
-.nv-media-detail-page .nv-detail-hero .nv-media-hero-badges { order: 6; }
-.nv-media-detail-page .nv-detail-hero .nv-media-hero-overview { order: 7; }
-.nv-media-detail-page .nv-detail-hero .nv-media-hero-supplemental { order: 8; }
 
 .nv-media-detail-page .nv-detail-hero .nv-media-hero-title {
   max-width: 22ch;
+  overflow-wrap: anywhere;
   color: var(--nv-text-primary);
   font-size: clamp(2rem, 2.7vw, 3.25rem) !important;
   font-weight: 760;
@@ -176,6 +182,11 @@
 .nv-media-detail-page .nv-detail-hero .nv-media-hero-subtitle {
   margin-top: 7px;
   font-size: 13px;
+}
+
+.nv-media-detail-page .nv-detail-hero .nv-media-hero-meta,
+.nv-media-detail-page .nv-detail-hero .nv-media-hero-badges {
+  overflow-wrap: anywhere;
 }
 
 .nv-media-detail-page .nv-detail-hero .nv-media-hero-meta {
@@ -232,29 +243,47 @@
   background: var(--nv-action-primary);
 }
 
+/* 日间模式：背景用浅色渐变遮罩承托氛围色，确保深色文字与胶囊标签高对比度可读 */
+[data-theme="light"] .nv-media-detail-page .nv-detail-hero {
+  --nv-hero-scrim: linear-gradient(90deg, rgba(247, 247, 247, .94) 0%, rgba(247, 247, 247, .82) 44%, rgba(247, 247, 247, .42) 100%);
+  --nv-hero-bottom-scrim: linear-gradient(0deg, #f7f7f7 0%, rgba(247, 247, 247, .88) 22%, rgba(247, 247, 247, .24) 52%, transparent 80%);
+}
+
 [data-theme="light"] .nv-media-detail-page .nv-detail-hero .nv-media-hero-title {
-  text-shadow: 0 1px 14px rgba(255, 255, 255, .82), 0 1px 2px rgba(255, 255, 255, .94);
+  color: #18181b;
+  text-shadow: none;
 }
 
 [data-theme="light"] .nv-media-detail-page .nv-detail-hero .nv-media-hero-subtitle,
 [data-theme="light"] .nv-media-detail-page .nv-detail-hero .nv-media-hero-meta,
 [data-theme="light"] .nv-media-detail-page .nv-detail-hero .nv-media-hero-overview,
+[data-theme="light"] .nv-media-detail-page .nv-media-hero-overview-toggle,
 [data-theme="light"] .nv-media-detail-page .nv-detail-hero-watch-progress-label {
-  color: rgba(33, 28, 35, .82);
-  text-shadow: 0 1px 10px rgba(255, 255, 255, .78);
+  color: rgba(24, 24, 27, .78);
+  text-shadow: none;
 }
 
 .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions .nv-button,
 .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions a {
-  min-height: 31px;
-  height: 31px;
-  padding-inline: 10px;
-  border-radius: 5px;
-  font-size: 10.5px;
+  min-height: 40px;
+  height: 40px;
+  padding-inline: 14px;
+  border-radius: 8px;
+  font-size: 13px;
 }
 
 .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions a[data-variant="primary"] {
   min-width: 154px;
+  min-height: 44px;
+  height: 44px;
+  padding-inline: 20px;
+  font-size: 14px;
+}
+
+.nv-media-hero-overview-toggle:focus-visible {
+  outline: 2px solid var(--nv-action-primary);
+  outline-offset: 2px;
+  border-radius: 0.25rem;
 }
 
 .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions .nv-button--secondary,
@@ -293,22 +322,8 @@
   box-shadow: none;
 }
 
-/* Visual order follows Hills Lite on desktop: cast -> similar -> metadata ->
- * highlights -> technical info -> subtitles. Hero already owns the synopsis. */
-@media (min-width: 48rem) {
-  .nv-media-detail-page:not(.nv-series-detail-page) .nv-detail-section-tabs { display: none; }
-  .nv-media-detail-page:not(.nv-series-detail-page) .nv-detail-tab-panel[hidden] { display: block; }
-
-  .nv-media-detail-page #detail-cast { order: 1; margin-top: 0; }
-  .nv-media-detail-page #detail-related { order: 2; }
-  .nv-media-detail-page #detail-overview { order: 3; }
-  .nv-media-detail-page #detail-highlights { order: 4; }
-  .nv-media-detail-page #detail-tech { order: 5; }
-  .nv-media-detail-page #detail-subtitles { order: 6; }
-
-  .nv-media-detail-page #detail-overview .nv-media-info-intro { display: none; }
-  .nv-media-detail-page #detail-overview .nv-media-info-badges { border-top: 0; }
-}
+/* Keep the same explicit viewing sections on desktop and mobile. */
+.nv-media-detail-page .nv-detail-tab-panel[hidden] { display: none; }
 
 .nv-media-detail-page .nv-detail-tab-secondary-section { margin-top: 24px; }
 .nv-media-detail-page .nv-media-info {
@@ -348,7 +363,7 @@
 .nv-cast-rail::-webkit-scrollbar { display: none; }
 .nv-cast-rail .nv-person-card { width: 78px; min-width: 78px; scroll-snap-align: start; }
 .nv-cast-rail .nv-person-card-artwork { border-radius: 5px; }
-.nv-cast-rail .nv-person-card:hover .nv-person-card-artwork { transform: translateY(-1px); box-shadow: none; }
+
 
 /* Highlight previews swap from a thumbnail to an animated asset on hover.
  * Keep every card bound to the responsive grid so the replacement asset's
@@ -452,12 +467,13 @@
 }
 .nv-detail-tech-details { margin-top: 10px; border-bottom: 1px solid var(--nv-border-subtle); }
 .nv-detail-tech-details > summary {
-  min-height: 34px;
+  min-height: 44px;
   display: flex;
   align-items: center;
   padding-inline: 2px;
   color: var(--nv-text-tertiary);
-  font-size: 10.5px;
+  font-size: 14px;
+  cursor: pointer;
   list-style: none;
 }
 .nv-detail-tech-details > summary::-webkit-details-marker { display: none; }
@@ -516,41 +532,92 @@
   }
 }
 
+.nv-detail-toolbar-skeleton { display: none; }
+.nv-detail-hero-skeleton { min-height: var(--nv-detail-hero-height); }
+.nv-media-detail-page .nv-detail-content-section > :where(p, div) { overflow-wrap: anywhere; }
+
+@media (hover: hover) and (pointer: fine) {
+  .nv-cast-rail .nv-person-card:hover .nv-person-card-artwork { transform: translateY(-1px); box-shadow: none; }
+}
+
 @media (max-width: 47.999rem) {
+  .nv-media-detail-page {
+    --nv-detail-hero-height: clamp(270px, min(87vw, 62svh), 400px);
+  }
+  .nv-detail-toolbar-skeleton {
+    display: block;
+    min-height: 48px;
+  }
   .nv-detail-local-toolbar {
     position: relative;
-    min-height: 40px;
-    padding-inline: 8px;
-    background: var(--nv-bg-canvas);
+    min-height: 50px;
+    gap: 6px;
+    padding: 4px var(--nv-page-gutter);
+    flex-wrap: wrap;
+    background: color-mix(in srgb, var(--color-bg-primary) 78%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     pointer-events: auto;
   }
   .nv-detail-back-button {
     width: auto;
-    min-width: 0;
-    height: 30px;
+    min-width: 44px;
+    min-height: 44px;
+    height: auto;
     padding-inline: 8px;
     border-color: transparent !important;
     background: transparent !important;
     color: var(--nv-text-secondary) !important;
     font-size: 11px;
   }
-  .nv-detail-breadcrumb,
-  .nv-detail-admin-actions { display: none; }
-  .nv-media-detail-page .nv-detail-hero { min-height: 430px; }
-  .nv-media-detail-page .nv-detail-hero-inner { min-height: 430px; padding: 110px 12px 24px; }
+  .nv-detail-breadcrumb { display: none; }
+  .nv-detail-admin-actions { min-width: 0; flex-wrap: wrap; }
+  .nv-detail-admin-actions .nv-button {
+    min-height: 44px;
+    height: auto;
+    border-color: var(--nv-border-subtle);
+    background: var(--nv-bg-surface-soft);
+    color: var(--nv-text-secondary);
+  }
+  .nv-media-detail-page .nv-detail-hero-inner {
+    min-height: var(--nv-detail-hero-height);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: clamp(48px, 22vw, 110px) var(--nv-page-gutter) 20px;
+  }
+  .nv-media-detail-page .nv-detail-poster-slot {
+    width: clamp(88px, 25vw, 116px);
+  }
   .nv-media-detail-page .nv-detail-hero .nv-hero-content { max-width: none; }
-  .nv-media-detail-page .nv-detail-hero .nv-media-hero-title { font-size: 1.35rem !important; }
+  .nv-media-detail-page .nv-detail-hero .nv-media-hero-title {
+    max-width: 100%;
+    font-size: clamp(1.35rem, 5.1vw, 2rem) !important;
+  }
+  .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions { gap: 6px; }
+  .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions :is(.nv-button, a) {
+    min-width: 44px;
+    min-height: 44px;
+    height: auto;
+    font-size: .75rem;
+    white-space: normal;
+  }
+  .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions a[data-variant='primary'] { min-width: 0; }
+  .nv-media-detail-page .nv-detail-subtitle-tab { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
   .nv-media-detail-page .nv-detail-hero .nv-media-hero-subtitle,
-  .nv-media-detail-page .nv-detail-hero .nv-media-hero-overview { display: none; }
+  .nv-media-detail-page .nv-detail-hero .nv-media-hero-overview,
+  .nv-media-detail-page .nv-detail-hero .nv-media-hero-overview-toggle { display: none; }
   .nv-media-detail-page .nv-detail-content-shell { padding-top: 12px; }
   .nv-media-detail-page .nv-detail-section-tabs {
     position: sticky;
     top: var(--nv-toolbar-height);
     z-index: 16;
-    margin-inline: -12px;
-    padding-inline: 12px;
-    background: var(--nv-bg-canvas);
+    margin-inline: calc(-1 * var(--nv-page-gutter));
+    padding-inline: var(--nv-page-gutter);
+    background: color-mix(in srgb, var(--color-bg-primary) 82%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
   }
+  .nv-media-detail-page .nv-detail-content-section { margin-top: 16px; }
   .nv-cast-rail .nv-person-card { width: 76px; min-width: 76px; }
   .nv-detail-tech-grid { grid-template-columns: 1fr; }
   .nv-detail-tech-metric,

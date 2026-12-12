@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nowen-video/nowen-video/internal/config"
+	"github.com/nowen-video/nowen-video/internal/model"
 	"github.com/nowen-video/nowen-video/internal/repository"
 	"go.uber.org/zap"
 )
@@ -129,6 +130,9 @@ func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap
 	// 创建新服务
 	nfoService := NewNFOService(logger)
 	metadata.SetNFOService(nfoService)
+	scanner.SetCastImporter(func(m *model.Media) { metadata.ImportCastFromNFO(m) })
+	scanner.SetSeriesCastImporter(func(ser *model.Series) { metadata.ImportSeriesCastFromNFO(ser) })
+	go metadata.BackfillCastFromNFO()
 	statsService := NewStatsService(repos.PlaybackStats, repos.Media, logger)
 	webhookService := NewWebhookService(logger)
 	vfsManager := NewVFSManager(logger)
@@ -300,7 +304,7 @@ func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap
 		Bookmark:            NewBookmarkService(repos.Bookmark, repos.Media, logger),
 		Comment:             NewCommentService(repos.Comment, repos.Media, logger),
 		Danmaku:             NewDanmakuService(repos.Danmaku, repos.Media, logger),
-		Permission:          NewPermissionService(repos.UserPermission, repos.ContentRating, repos.WatchHistory, logger),
+		Permission:          NewPermissionService(repos.UserPermission, repos.ContentRating, repos.WatchHistory, logger, repos.DB()),
 		FileWatcher:         fileWatcher,
 		NFO:                 nfoService,
 		Stats:               statsService,
@@ -433,6 +437,7 @@ func NewServices(repos *repository.Repositories, cfg *config.Config, logger *zap
 	// V2.1 延迟注入：Scanner 与 Stream 都需要 VFSManager（支持 webdav:// 路径）
 	scanner.SetVFSManager(vfsManager)
 	svcs.Stream.SetVFSManager(vfsManager)
+	svcs.Stream.SetScanner(scanner)
 	preprocessService.SetVFSManager(vfsManager)
 	nfoService.SetVFSManager(vfsManager)
 	svcs.Library.SetVFSManager(vfsManager)

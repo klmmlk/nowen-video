@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -10,13 +11,22 @@ import (
 	"gorm.io/gorm"
 )
 
+// ViewingPreferences is account-scoped and contains no access-control settings.
+type ViewingPreferences struct {
+	LargeText        bool   `json:"large_text"`
+	SubtitleLanguage string `json:"subtitle_language"`
+	AutoPlayNext     *bool  `json:"auto_play_next,omitempty"`
+}
+
 // User 用户模型
 type User struct {
-	ID       string `json:"id" gorm:"primaryKey;type:text"`
-	Username string `json:"username" gorm:"uniqueIndex;type:text;not null"`
-	Password string `json:"-" gorm:"type:text;not null"`        // bcrypt哈希，JSON不输出
-	Role     string `json:"role" gorm:"type:text;default:user"` // admin / user
-	Avatar   string `json:"avatar" gorm:"type:text"`
+	ChildMode          bool               `json:"child_mode" gorm:"default:false"`
+	ViewingPreferences ViewingPreferences `json:"viewing_preferences" gorm:"serializer:json;type:text"`
+	ID                 string             `json:"id" gorm:"primaryKey;type:text"`
+	Username           string             `json:"username" gorm:"uniqueIndex;type:text;not null"`
+	Password           string             `json:"-" gorm:"type:text;not null"`        // bcrypt哈希，JSON不输出
+	Role               string             `json:"role" gorm:"type:text;default:user"` // admin / user
+	Avatar             string             `json:"avatar" gorm:"type:text"`
 	// 扩展资料
 	Nickname string `json:"nickname" gorm:"type:text"`
 	Email    string `json:"email" gorm:"type:text;index"`
@@ -118,9 +128,10 @@ type Library struct {
 	Path string `json:"path" gorm:"type:text;not null"`
 	// ExtraPaths 额外媒体文件夹列表（JSON 数组），用于支持多个目录
 	// 对外字段名为 extra_paths；聚合后的完整路径列表请使用 AllPaths()
-	ExtraPaths string     `json:"extra_paths" gorm:"type:text"`
-	Type       string     `json:"type" gorm:"type:text;default:movie"` // movie / tvshow / mixed / other
-	LastScan   *time.Time `json:"last_scan"`
+	ExtraPaths      string     `json:"extra_paths" gorm:"type:text"`
+	Type            string     `json:"type" gorm:"type:text;default:movie"` // movie / tvshow / mixed / other
+	LastScan        *time.Time `json:"last_scan"`
+	LastScanFailure string     `json:"-" gorm:"type:text;default:''"`
 	// 高级设置
 	PreferLocalNFO    bool   `json:"prefer_local_nfo" gorm:"default:true"`         // 优先读取本地NFO和图片
 	MinFileSize       int    `json:"min_file_size" gorm:"default:3"`               // 排除小于此大小(MB)的视频文件
@@ -217,14 +228,17 @@ type Series struct {
 	SeasonCount  int     `json:"season_count"`                                      // 季数
 	EpisodeCount int     `json:"episode_count"`                                     // 总集数
 	// V2 扩展字段
-	TMDbID    int    `json:"tmdb_id" gorm:"index"`
-	TVDbID    int    `json:"tvdb_id" gorm:"index"`
-	IMDbID    string `json:"imdb_id" gorm:"index;type:text"` // IMDB ID (tt开头)
-	DoubanID  string `json:"douban_id" gorm:"type:text"`
-	BangumiID int    `json:"bangumi_id" gorm:"index"` // Bangumi 条目 ID
-	Country   string `json:"country" gorm:"type:text"`
-	Language  string `json:"language" gorm:"type:text"`
-	Studio    string `json:"studio" gorm:"type:text"`
+	TMDbID         int    `json:"tmdb_id" gorm:"index"`
+	TMDbRatingData string `json:"tmdb_rating_data" gorm:"type:text"` // 剧集官方分级参考
+	// 字段锁定：JSON 数组，存 LockableScrapeFields 中的字段名；刮削时跳过这些字段。
+	LockedFields string `json:"locked_fields" gorm:"type:text"`
+	TVDbID         int    `json:"tvdb_id" gorm:"index"`
+	IMDbID         string `json:"imdb_id" gorm:"index;type:text"` // IMDB ID (tt开头)
+	DoubanID       string `json:"douban_id" gorm:"type:text"`
+	BangumiID      int    `json:"bangumi_id" gorm:"index"` // Bangumi 条目 ID
+	Country        string `json:"country" gorm:"type:text"`
+	Language       string `json:"language" gorm:"type:text"`
+	Studio         string `json:"studio" gorm:"type:text"`
 	// 刮削状态：pending / scraped / partial / failed / manual（C 方案新增）
 	ScrapeStatus string     `json:"scrape_status" gorm:"type:text;default:pending;index"`
 	LastScrapeAt *time.Time `json:"last_scrape_at,omitempty"`
@@ -312,18 +326,21 @@ type Media struct {
 	Studio     string `json:"studio" gorm:"type:text"`        // 出品公司
 	TrailerURL string `json:"trailer_url" gorm:"type:text"`   // 预告片链接（YouTube）
 	// NFO 扩展字段（方案 B 完整建模，用于番号/成人内容等精细展示）
-	Num          string `json:"num" gorm:"index;type:text"`       // 番号（如 MIDD-835），取自 NFO <num>
-	SortTitle    string `json:"sort_title" gorm:"type:text"`      // 排序用标题，取自 NFO <sorttitle>
-	Outline      string `json:"outline" gorm:"type:text"`         // 剧情简要（短摘要），取自 NFO <outline>
-	OriginalPlot string `json:"original_plot" gorm:"type:text"`   // 原始剧情（日文/原文），取自 NFO <originalplot>
-	MPAA         string `json:"mpaa" gorm:"type:text"`            // 分级（如 JP-18+），取自 NFO <mpaa>/<customrating>
-	CountryCode  string `json:"country_code" gorm:"type:text"`    // 国家代码（JP/CN/US），取自 NFO <countrycode>
-	Maker        string `json:"maker" gorm:"index;type:text"`     // 制作商，取自 NFO <maker>
-	Publisher    string `json:"publisher" gorm:"index;type:text"` // 发行商，取自 NFO <publisher>
-	Label        string `json:"label" gorm:"index;type:text"`     // 厂牌，取自 NFO <label>
-	Tags         string `json:"tags" gorm:"type:text"`            // 用户标签（逗号分隔），取自 NFO <tag>，与 genres 并列
-	Website      string `json:"website" gorm:"type:text"`         // 官方网站，取自 NFO <website>
-	ReleaseDate  string `json:"release_date" gorm:"type:text"`    // 发行日期（可独立于首映日期），取自 NFO <releasedate>
+	Num            string `json:"num" gorm:"index;type:text"`        // 番号（如 MIDD-835），取自 NFO <num>
+	SortTitle      string `json:"sort_title" gorm:"type:text"`       // 排序用标题，取自 NFO <sorttitle>
+	Outline        string `json:"outline" gorm:"type:text"`          // 剧情简要（短摘要），取自 NFO <outline>
+	OriginalPlot   string `json:"original_plot" gorm:"type:text"`    // 原始剧情（日文/原文），取自 NFO <originalplot>
+	MPAA           string `json:"mpaa" gorm:"type:text"`             // 分级（如 JP-18+），取自 NFO <mpaa>/<customrating>
+	TMDbRatingData string `json:"tmdb_rating_data" gorm:"type:text"` // 原始官方分级，仅供家长参考
+	// 字段锁定：JSON 数组，存 LockableScrapeFields 中的字段名；刮削时跳过这些字段。
+	LockedFields string `json:"locked_fields" gorm:"type:text"`
+	CountryCode    string `json:"country_code" gorm:"type:text"`     // 国家代码（JP/CN/US），取自 NFO <countrycode>
+	Maker          string `json:"maker" gorm:"index;type:text"`      // 制作商，取自 NFO <maker>
+	Publisher      string `json:"publisher" gorm:"index;type:text"`  // 发行商，取自 NFO <publisher>
+	Label          string `json:"label" gorm:"index;type:text"`      // 厂牌，取自 NFO <label>
+	Tags           string `json:"tags" gorm:"type:text"`             // 用户标签（逗号分隔），取自 NFO <tag>，与 genres 并列
+	Website        string `json:"website" gorm:"type:text"`          // 官方网站，取自 NFO <website>
+	ReleaseDate    string `json:"release_date" gorm:"type:text"`     // 发行日期（可独立于首映日期），取自 NFO <releasedate>
 	// 多CD堆叠 & 多版本聚合（P2）
 	StackGroup   string `json:"stack_group" gorm:"index;type:text"`   // 堆叠组 ID（cd1/cd2 共享同一组 ID）
 	StackOrder   int    `json:"stack_order"`                          // 堆叠顺序（1=cd1, 2=cd2...）
@@ -656,13 +673,15 @@ func (cr *ContentRating) BeforeCreate(tx *gorm.DB) error {
 
 // UserPermission 用户权限设置
 type UserPermission struct {
-	ID               string    `json:"id" gorm:"primaryKey;type:text"`
-	UserID           string    `json:"user_id" gorm:"uniqueIndex;type:text;not null"`
-	AllowedLibraries string    `json:"allowed_libraries" gorm:"type:text"`              // 允许访问的媒体库ID，逗号分隔，空表示全部
-	MaxRatingLevel   string    `json:"max_rating_level" gorm:"type:text;default:NC-17"` // 最高允许观看的分级
-	DailyTimeLimit   int       `json:"daily_time_limit" gorm:"default:0"`               // 每日观看时长限制（分钟），0表示不限
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	ChildMode         bool      `json:"child_mode" gorm:"-"`
+	AllowAutoPlayNext bool      `json:"allow_auto_play_next" gorm:"default:false"`
+	ID                string    `json:"id" gorm:"primaryKey;type:text"`
+	UserID            string    `json:"user_id" gorm:"uniqueIndex;type:text;not null"`
+	AllowedLibraries  string    `json:"allowed_libraries" gorm:"type:text"`              // 允许访问的媒体库ID，逗号分隔，空表示全部
+	MaxRatingLevel    string    `json:"max_rating_level" gorm:"type:text;default:NC-17"` // 最高允许观看的分级
+	DailyTimeLimit    int       `json:"daily_time_limit" gorm:"default:0"`               // 每日观看时长限制（分钟），0表示不限
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 
 	User User `json:"-" gorm:"foreignKey:UserID"`
 }
@@ -863,6 +882,10 @@ func AutoMigrate(db *gorm.DB) error {
 		&DanmakuComment{},
 		&ContentRating{},
 		&UserPermission{},
+		&FamilyViewingDay{},
+		&FamilyViewingLease{},
+		&DeviceSession{},
+		&DevicePairing{},
 		&PlaybackStats{},
 		&ScrapeTask{},
 		&ScrapeHistory{},
@@ -941,6 +964,7 @@ func ensureSQLiteColumns(db *gorm.DB) {
 			{Column: "sort_title", DDL: "ALTER TABLE `media` ADD COLUMN `sort_title` text DEFAULT ''"},
 			{Column: "outline", DDL: "ALTER TABLE `media` ADD COLUMN `outline` text DEFAULT ''"},
 			{Column: "original_plot", DDL: "ALTER TABLE `media` ADD COLUMN `original_plot` text DEFAULT ''"},
+			{Column: "tmdb_rating_data", DDL: "ALTER TABLE `media` ADD COLUMN `tmdb_rating_data` text DEFAULT ''"},
 			{Column: "mpaa", DDL: "ALTER TABLE `media` ADD COLUMN `mpaa` text DEFAULT ''"},
 			{Column: "country_code", DDL: "ALTER TABLE `media` ADD COLUMN `country_code` text DEFAULT ''"},
 			{Column: "maker", DDL: "ALTER TABLE `media` ADD COLUMN `maker` text DEFAULT ''"},
@@ -950,8 +974,11 @@ func ensureSQLiteColumns(db *gorm.DB) {
 			{Column: "website", DDL: "ALTER TABLE `media` ADD COLUMN `website` text DEFAULT ''"},
 			{Column: "release_date", DDL: "ALTER TABLE `media` ADD COLUMN `release_date` text DEFAULT ''"},
 			{Column: "logo_path", DDL: "ALTER TABLE `media` ADD COLUMN `logo_path` text DEFAULT ''"},
+			{Column: "locked_fields", DDL: "ALTER TABLE `media` ADD COLUMN `locked_fields` text DEFAULT ''"},
 		},
 		"users": {
+			{Column: "child_mode", DDL: "ALTER TABLE `users` ADD COLUMN `child_mode` numeric DEFAULT 0"},
+			{Column: "viewing_preferences", DDL: "ALTER TABLE `users` ADD COLUMN `viewing_preferences` text"},
 			{Column: "nickname", DDL: "ALTER TABLE `users` ADD COLUMN `nickname` text DEFAULT ''"},
 			{Column: "email", DDL: "ALTER TABLE `users` ADD COLUMN `email` text DEFAULT ''"},
 			{Column: "disabled", DDL: "ALTER TABLE `users` ADD COLUMN `disabled` numeric DEFAULT 0"},
@@ -961,6 +988,7 @@ func ensureSQLiteColumns(db *gorm.DB) {
 			{Column: "last_login_ip", DDL: "ALTER TABLE `users` ADD COLUMN `last_login_ip` text DEFAULT ''"},
 		},
 		"series": {
+			{Column: "tmdb_rating_data", DDL: "ALTER TABLE `series` ADD COLUMN `tmdb_rating_data` text DEFAULT ''"},
 			{Column: "tmdb_id", DDL: "ALTER TABLE `series` ADD COLUMN `tmdb_id` integer DEFAULT 0"},
 			{Column: "tvdb_id", DDL: "ALTER TABLE `series` ADD COLUMN `tvdb_id` integer DEFAULT 0"},
 			{Column: "bangumi_id", DDL: "ALTER TABLE `series` ADD COLUMN `bangumi_id` integer DEFAULT 0"},
@@ -971,6 +999,7 @@ func ensureSQLiteColumns(db *gorm.DB) {
 			{Column: "studio", DDL: "ALTER TABLE `series` ADD COLUMN `studio` text DEFAULT ''"},
 			{Column: "tagline", DDL: "ALTER TABLE `series` ADD COLUMN `tagline` text DEFAULT ''"},
 			{Column: "logo_path", DDL: "ALTER TABLE `series` ADD COLUMN `logo_path` text DEFAULT ''"},
+			{Column: "locked_fields", DDL: "ALTER TABLE `series` ADD COLUMN `locked_fields` text DEFAULT ''"},
 		},
 		"watch_histories": {
 			{Column: "profile_id", DDL: "ALTER TABLE `watch_histories` ADD COLUMN `profile_id` text DEFAULT ''"},
@@ -988,9 +1017,11 @@ func ensureSQLiteColumns(db *gorm.DB) {
 			if !columnExists(db, table, col.Column) {
 				if err := db.Exec(col.DDL).Error; err != nil {
 					// 列可能已存在（并发或其他原因），忽略 "duplicate column" 错误
-					fmt.Printf("[数据库迁移] 补全列 %s.%s 失败（可忽略）: %v\n", table, col.Column, err)
+					// 写 stderr 而不是 stdout：`server-lite mcp` 的 stdout 是
+					// JSON-RPC 帧，任何非 JSON 行都会破坏 MCP 会话。
+					fmt.Fprintf(os.Stderr, "[数据库迁移] 补全列 %s.%s 失败（可忽略）: %v\n", table, col.Column, err)
 				} else {
-					fmt.Printf("[数据库迁移] 已补全缺失列: %s.%s\n", table, col.Column)
+					fmt.Fprintf(os.Stderr, "[数据库迁移] 已补全缺失列: %s.%s\n", table, col.Column)
 				}
 			}
 		}

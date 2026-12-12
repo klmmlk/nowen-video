@@ -21,8 +21,20 @@ func RegisterRoutes(r *gin.Engine, h *Handler, jwtSecret string) {
 	// CORS 在整个子路由上统一开启（与全局 CORS 并行不冲突）
 	corsMW := EmbyCORS()
 	var validator middleware.TokenVersionProvider
+	var deviceValidator middleware.DeviceSessionProvider
 	if h.auth != nil {
-		validator = h.auth.ValidateTokenVersion
+		deviceValidator = h.auth.ValidateDeviceSession
+		validator = func(userID string) (int, bool, error) {
+			version, disabled, err := h.auth.ValidateTokenVersion(userID)
+			if err != nil {
+				return version, disabled, err
+			}
+			user, err := h.userRepo.FindByID(userID)
+			if err != nil {
+				return 0, true, err
+			}
+			return version, disabled || user.ChildMode, nil
+		}
 	}
 
 	// WebSocket 集线器（在所有前缀下共享）
@@ -36,13 +48,13 @@ func RegisterRoutes(r *gin.Engine, h *Handler, jwtSecret string) {
 			registerEmbyPublic(group, h)
 
 			// 需要认证的路由
-			secured := group.Group("", EmbyAuthWithValidator(jwtSecret, validator))
+			secured := group.Group("", EmbyAuthWithValidator(jwtSecret, validator, deviceValidator))
 			registerEmbyAuthed(secured, h)
 
 			// WebSocket（路径固定 /embywebsocket 与 /socket，自带 query token 鉴权）
 			if wsHub != nil {
-				group.GET("/embywebsocket", wsHub.HandlerWithValidator(jwtSecret, validator))
-				group.GET("/socket", wsHub.HandlerWithValidator(jwtSecret, validator))
+				group.GET("/embywebsocket", wsHub.HandlerWithValidator(jwtSecret, validator, deviceValidator))
+				group.GET("/socket", wsHub.HandlerWithValidator(jwtSecret, validator, deviceValidator))
 			}
 		}
 
@@ -102,18 +114,18 @@ func registerEmbyPublic(g *gin.RouterGroup, h *Handler) {
 	g.GET("/Localization/ParentalRatings", h.LocalizationParentalRatingsHandler)
 	g.GET("/QuickConnect/Enabled", h.QuickConnectEnabledHandler)
 
-	// 图片端点允许无 token（Infuse 有时从缓存的 URL 拉图时会丢失 token）
-	g.GET("/Items/:id/Images/:type", h.ImageHandler)
-	g.GET("/Items/:id/Images/:type/:index", h.ImageHandler)
-	g.HEAD("/Items/:id/Images/:type", h.ImageHandler)
-	g.HEAD("/Items/:id/Images/:type/:index", h.ImageHandler)
-
 	// 预检（OPTIONS）由 EmbyCORS 中间件统一 204 短路，不再在此注册 catch-all。
 	// 注册 `/*path` 会与 gin 引擎已有的静态/参数路由发生冲突并 panic。
 }
 
 // registerEmbyAuthed 注册需要 Emby token 的端点。
 func registerEmbyAuthed(g *gin.RouterGroup, h *Handler) {
+	// Artwork is private media data and requires the same authentication.
+	g.GET("/Items/:id/Images/:type", h.ImageHandler)
+	g.GET("/Items/:id/Images/:type/:index", h.ImageHandler)
+	g.HEAD("/Items/:id/Images/:type", h.ImageHandler)
+	g.HEAD("/Items/:id/Images/:type/:index", h.ImageHandler)
+
 	// System（已登录视角）
 	g.GET("/System/Info", h.SystemInfoHandler)
 	g.GET("/system/info", h.SystemInfoHandler)
@@ -213,7 +225,13 @@ func registerEmbyAuthed(g *gin.RouterGroup, h *Handler) {
 	g.GET("/videos/:id/stream.:container", h.StreamVideoHandler)
 	g.HEAD("/videos/:id/stream.:container", h.StreamVideoHandler)
 	g.GET("/Videos/:id/original", h.OriginalVideoHandler)
+	g.HEAD("/Videos/:id/original", h.OriginalVideoHandler)
+	g.GET("/videos/:id/original", h.OriginalVideoHandler)
+	g.HEAD("/videos/:id/original", h.OriginalVideoHandler)
 	g.GET("/Videos/:id/original.:container", h.OriginalVideoHandler)
+	g.HEAD("/Videos/:id/original.:container", h.OriginalVideoHandler)
+	g.GET("/videos/:id/original.:container", h.OriginalVideoHandler)
+	g.HEAD("/videos/:id/original.:container", h.OriginalVideoHandler)
 	g.GET("/Videos/:id/master.m3u8", h.HLSMasterHandler)
 	g.HEAD("/Videos/:id/master.m3u8", h.HLSMasterHandler)
 	g.GET("/videos/:id/master.m3u8", h.HLSMasterHandler)

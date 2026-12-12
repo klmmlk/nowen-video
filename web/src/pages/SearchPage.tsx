@@ -1,3 +1,4 @@
+import { useAuthStore } from '@/stores/auth'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { aiApi, mediaApi, personApi, streamApi } from '@/api'
@@ -17,7 +18,7 @@ import {
   User,
   X,
 } from 'lucide-react'
-import { t as translate, useTranslation } from '@/i18n'
+import { useTranslation } from '@/i18n'
 
 const SORT_OPTIONS = [
   { value: 'relevance', labelKey: 'search.sortRelevance' },
@@ -87,7 +88,7 @@ function FilterRow({ icon, label, children }: { icon: ReactNode; label: string; 
         {icon}
         {label}
       </span>
-      {children}
+      <div className="nv-search-filter-options">{children}</div>
     </div>
   )
 }
@@ -163,7 +164,7 @@ function uniqueById<T extends { id: string }>(items: T[]) {
 
 async function loadSearchUniverse(rawQuery: string): Promise<SearchUniverse> {
   const query = rawQuery.trim()
-  const cacheKey = normalizeText(query)
+  const cacheKey = `${useAuthStore.getState().user?.id || 'guest'}:${useAuthStore.getState().user?.role || 'guest'}:${normalizeText(query)}`
   const cached = searchUniverseCache.get(cacheKey)
   if (cached && Date.now() - cached.loadedAt <= SEARCH_CACHE_TTL) {
     return { media: cached.media, series: cached.series }
@@ -270,6 +271,8 @@ export default function SearchPage() {
   const [people, setPeople] = useState<Person[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
+  const [searchError, setSearchError] = useState(false)
+  const [searchAttempt, setSearchAttempt] = useState(0)
   const [showFilters, setShowFilters] = useState(false)
   const [aiState, setAiState] = useState<{ sourceQuery: string; intent: SearchIntent } | null>(null)
   const [aiLoadingQuery, setAiLoadingQuery] = useState<string | null>(null)
@@ -333,7 +336,7 @@ export default function SearchPage() {
   const clearSearch = () => {
     setDraftQuery('')
     updateUrl({ q: null })
-    requestAnimationFrame(() => searchInputRef.current?.focus())
+    searchInputRef.current?.focus()
   }
 
   const hasActiveFilters = filterType !== '' || sortBy !== 'relevance' || yearRange.min > 0 || yearRange.max > 0 || minRating > 0
@@ -384,6 +387,7 @@ export default function SearchPage() {
 
   useEffect(() => {
     const requestId = ++searchRequestRef.current
+    setSearchError(false)
     if (!query || !effectiveSearch.query) {
       setResults([])
       setPeople([])
@@ -418,7 +422,7 @@ export default function SearchPage() {
         setResults([])
         setPeople([])
         setTotal(0)
-        toastRef.current.error(translate('search.searchFailed'))
+        setSearchError(true)
       })
       .finally(() => {
         if (searchRequestRef.current === requestId) setLoading(false)
@@ -427,7 +431,7 @@ export default function SearchPage() {
     return () => {
       if (searchRequestRef.current === requestId) searchRequestRef.current += 1
     }
-  }, [effectiveSearch, page, query, size])
+  }, [effectiveSearch, page, query, size, searchAttempt])
 
   const totalPages = Math.max(1, Math.ceil(total / size))
   useEffect(() => {
@@ -464,16 +468,14 @@ export default function SearchPage() {
               autoComplete="off"
               wrapperClassName="nv-search-workspace-field"
             />
-            <span className="nv-search-shortcut" aria-hidden="true">/</span>
+            {draftQuery.length > 0 ? (
+              <Button type="button" variant="ghost" iconOnly className="nv-search-clear" onClick={clearSearch} aria-label="清空搜索">
+                <X size={16} aria-hidden="true" />
+              </Button>
+            ) : <span className="nv-search-shortcut" aria-hidden="true">/</span>}
           </div>
 
-          {draftQuery.length > 0 && (
-            <Button type="button" variant="ghost" size="md" iconOnly onClick={clearSearch} aria-label="清空搜索">
-              <X size={16} aria-hidden="true" />
-            </Button>
-          )}
-
-          <Button type="submit" variant="primary" size="md" disabled={!draftQuery.trim()}>
+          <Button type="submit" variant="primary" size="md" disabled={!draftQuery.trim()} aria-busy={loading || undefined}>
             <SearchIcon size={15} aria-hidden="true" />
             搜索
           </Button>
@@ -493,7 +495,7 @@ export default function SearchPage() {
         </form>
 
         <div className="nv-search-workspace-summary" aria-live="polite">
-          <span>{resultSummary}</span>
+          <span className="nv-search-summary-text">{resultSummary}</span>
           {searched && !loading && hasAnyResults && (
             <span className="nv-search-result-context">第 {page} / {totalPages} 页</span>
           )}
@@ -584,9 +586,9 @@ export default function SearchPage() {
             <h2 id="search-person-title" className="nv-section-title">人物</h2>
             <span className="text-[11px] text-[var(--nv-text-tertiary)]">{people.length}</span>
           </div>
-          <div className="scrollbar-hide flex gap-3 overflow-x-auto pb-2" role="list" aria-label="人物搜索结果">
+          <ul className="nv-search-person-track scrollbar-hide flex gap-3 overflow-x-auto pb-2" aria-label="人物搜索结果">
             {people.map((person) => <PersonSearchCard key={person.id} person={person} />)}
-          </div>
+          </ul>
         </section>
       )}
 
@@ -595,9 +597,9 @@ export default function SearchPage() {
       {searched && !loading && !aiLoading && !hasAnyResults && (
         <EmptyState
           icon={<SearchIcon size={22} aria-hidden="true" />}
-          title={t('search.noMatch')}
-          description={hasActiveFilters ? t('search.noMatchHintFiltered') : t('search.noMatchHint')}
-          action={hasActiveFilters ? <Button variant="secondary" size="sm" onClick={clearFilters}>{t('search.clearFilterConditions')}</Button> : undefined}
+          title={searchError ? t('search.searchFailed') : t('search.noMatch')}
+          description={searchError ? t('family.loadFailedHint') : hasActiveFilters ? t('search.noMatchHintFiltered') : t('search.noMatchHint')}
+          action={searchError ? <Button onClick={() => setSearchAttempt((value) => value + 1)}>{t('family.retry')}</Button> : hasActiveFilters ? <Button variant="secondary" size="sm" onClick={clearFilters}>{t('search.clearFilterConditions')}</Button> : undefined}
         />
       )}
 
@@ -618,34 +620,31 @@ export default function SearchPage() {
 
 function PersonSearchCard({ person }: { person: Person }) {
   const [imageFailed, setImageFailed] = useState(false)
-  const profileUrl = streamApi.getPersonProfileUrl(person.id)
+  const profileUrl = import.meta.env.MODE === 'demo' ? person.profile_url : streamApi.getPersonProfileUrl(person.id)
 
   return (
-    <Link
-      to={`/person/${person.id}`}
-      className="group w-[92px] shrink-0 no-underline sm:w-[104px]"
-      role="listitem"
-      aria-label={`查看人物 ${person.name}`}
-    >
-      <div className="relative aspect-[4/5] overflow-hidden rounded-[var(--nv-radius-card)] border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-poster)] shadow-[var(--nv-shadow-card)] transition-[transform,border-color,box-shadow] duration-200 group-hover:-translate-y-[3px] group-hover:border-[var(--nv-border-default)] group-hover:shadow-[var(--nv-shadow-card-hover)]">
-        {!imageFailed ? (
-          <img
-            src={profileUrl}
-            alt=""
-            className="h-full w-full object-cover transition-[filter] duration-200 group-hover:brightness-[.88]"
-            loading="lazy"
-            onError={() => setImageFailed(true)}
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-[var(--nv-text-tertiary)]">
-            <User size={28} strokeWidth={1.4} aria-hidden="true" />
-          </div>
+    <li className="nv-search-person-item">
+      <Link to={`/person/${person.id}`} className="nv-search-person-link block no-underline" aria-label={`查看人物 ${person.name}`}>
+        <div className="nv-search-person-artwork relative aspect-[4/5] overflow-hidden rounded-[var(--nv-radius-card)] border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-poster)]">
+          {!imageFailed && profileUrl ? (
+            <img
+              src={profileUrl}
+              alt=""
+              className="h-full w-full object-cover"
+              loading="lazy"
+              onError={() => setImageFailed(true)}
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-[var(--nv-text-tertiary)]">
+              <User size={28} strokeWidth={1.4} aria-hidden="true" />
+            </div>
+          )}
+        </div>
+        <p className="mt-1.5 truncate text-xs font-medium text-[var(--nv-text-primary)]" title={person.name}>{person.name}</p>
+        {person.orig_name && person.orig_name !== person.name && (
+          <p className="mt-0.5 truncate text-[10px] text-[var(--nv-text-tertiary)]" title={person.orig_name}>{person.orig_name}</p>
         )}
-      </div>
-      <p className="mt-1.5 truncate text-xs font-medium text-[var(--nv-text-primary)]" title={person.name}>{person.name}</p>
-      {person.orig_name && person.orig_name !== person.name && (
-        <p className="mt-0.5 truncate text-[10px] text-[var(--nv-text-tertiary)]" title={person.orig_name}>{person.orig_name}</p>
-      )}
-    </Link>
+      </Link>
+    </li>
   )
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 )
@@ -38,20 +40,36 @@ func main() {
 	}
 
 	// 初始化日志
-	logger, _ := zap.NewProduction()
+	var zapCfg zap.Config
 	if cfg.App.Debug {
-		logger, _ = zap.NewDevelopment()
+		zapCfg = zap.NewDevelopmentConfig()
+	} else {
+		zapCfg = zap.NewProductionConfig()
+	}
+	if lvl, parseErr := zapcore.ParseLevel(strings.TrimSpace(cfg.Logging.Level)); parseErr == nil {
+		zapCfg.Level = zap.NewAtomicLevelAt(lvl)
+	}
+	logger, err := zapCfg.Build()
+	if err != nil {
+		logger, _ = zap.NewProduction()
 	}
 	defer logger.Sync()
 	sugar := logger.Sugar()
 
 	// 初始化数据库
-	// 配置 GORM Logger：忽略 RecordNotFound 日志噪音，保留慢 SQL 警告
+	// 配置 GORM Logger：忽略 RecordNotFound 日志噪音，在 error 级别下仅输出数据库错误
+	gormLevel := gormlogger.Warn
+	switch strings.ToLower(strings.TrimSpace(cfg.Logging.Level)) {
+	case "error", "dpanic", "panic", "fatal":
+		gormLevel = gormlogger.Error
+	case "silent", "off":
+		gormLevel = gormlogger.Silent
+	}
 	gormLog := gormlogger.New(
 		log.Default(),
 		gormlogger.Config{
 			SlowThreshold:             200 * time.Millisecond,
-			LogLevel:                  gormlogger.Warn,
+			LogLevel:                  gormLevel,
 			IgnoreRecordNotFoundError: true, // 消除正常业务查询的 "record not found" 噪音
 			Colorful:                  false,
 		},
@@ -126,7 +144,8 @@ func main() {
 	if !cfg.App.Debug {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	r := gin.Default()
+	r := gin.New()
+	r.Use(middleware.RequestLoggerWithLevel(gin.DefaultWriter, cfg.Logging.Level), gin.Recovery())
 
 	// 全局中间件
 	// 默认放行 Tauri 桌面端的两种 webview origin：
@@ -158,6 +177,7 @@ func main() {
 	jwtMiddleware := middleware.JWTAuthWithValidator(
 		cfg.Secrets.JWTSecret,
 		services.Auth.ValidateTokenVersion,
+		services.Auth.ValidateDeviceSession,
 	)
 
 	// Refresh 专用中间件：允许"签名合法但已过期"的 token 进行一次续签，
@@ -166,6 +186,7 @@ func main() {
 	jwtRefreshMiddleware := middleware.JWTAuthAllowExpired(
 		cfg.Secrets.JWTSecret,
 		services.Auth.ValidateTokenVersion,
+		services.Auth.ValidateDeviceSession,
 	)
 
 	// 登录日志清理定时任务：保留90天
@@ -179,6 +200,7 @@ func main() {
 	}()
 
 	// 公开路由（无需认证）
+	handlers.Auth.RegisterDevicePairing(r)
 	auth := r.Group("/api/auth")
 	{
 		auth.POST("/login", handlers.Auth.Login)
@@ -246,11 +268,13 @@ func main() {
 	})
 
 	// WebSocket路由（需要认证）
-	r.GET("/api/ws", jwtMiddleware, handlers.WS.HandleWebSocket)
+	r.GET("/api/ws", jwtMiddleware, handler.ChildAccessGate(repos.DB()), handlers.WS.HandleWebSocket)
 
 	// 需要认证的路由
 	api := r.Group("/api")
-	api.Use(jwtMiddleware)
+	api.Use(jwtMiddleware, handler.ChildAccessGate(repos.DB()))
+	handler.RegisterFamilyPlayback(api, repos.DB())
+	handlers.Auth.RegisterDeviceManagement(api)
 	{
 		// 媒体库
 		api.GET("/libraries", handlers.Library.List)
@@ -533,7 +557,8 @@ func main() {
 
 		// 内容分级
 		admin.GET("/rating/:mediaId", handlers.Admin.GetContentRating)
-		admin.PUT("/rating/:mediaId", handlers.Admin.SetContentRating)
+		admin.PUT("/rating/:mediaId", handlers.Admin.SetFamilyRating)
+		admin.PUT("/series/:seriesId/rating", handlers.Admin.SetFamilyRating)
 
 		// 手动元数据匹配
 		admin.GET("/metadata/search", handlers.Admin.SearchMetadata)
@@ -1001,9 +1026,7 @@ func main() {
 
 	// 静态文件（前端构建产物）
 	r.Static("/assets", cfg.App.WebDir+"/assets")
-	r.NoRoute(func(c *gin.Context) {
-		c.File(cfg.App.WebDir + "/index.html")
-	})
+	r.NoRoute(handler.SPAFallback(cfg.App.WebDir))
 
 	addr := fmt.Sprintf(":%d", cfg.App.Port)
 	sugar.Infof("nowen-video 启动于 %s", addr)

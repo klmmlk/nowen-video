@@ -15,15 +15,26 @@ import (
 	"go.uber.org/zap"
 )
 
+type playbackSessionBackend interface {
+	Create(context.Context, string, service.PlaybackSessionCreateRequest) (service.PlaybackSessionResult, error)
+	Status(string, string) (service.PlaybackSessionResult, error)
+	Heartbeat(string, string, service.PlaybackSessionHeartbeatRequest) (service.PlaybackSessionResult, error)
+	Restart(context.Context, string, string, service.PlaybackSessionRestartRequest) (service.PlaybackSessionResult, error)
+	Close(context.Context, string, string, string) error
+	OpenPlaylist(string, string, uint64) (*service.PlaybackSessionFile, error)
+	OpenSegment(string, string, uint64, string) (*service.PlaybackSessionFile, error)
+	ReconcilePlaybackThrottle(string) error
+}
+
 type PlaybackSessionHandler struct {
-	sessions   *service.PlaybackSessionService
+	sessions   playbackSessionBackend
 	permission *service.PermissionService
 	mediaRepo  *repository.MediaRepo
 	logger     *zap.SugaredLogger
 }
 
 func NewPlaybackSessionHandler(
-	sessions *service.PlaybackSessionService,
+	sessions playbackSessionBackend,
 	permission *service.PermissionService,
 	mediaRepo *repository.MediaRepo,
 	logger *zap.SugaredLogger,
@@ -45,7 +56,7 @@ func (h *PlaybackSessionHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "播放会话参数无效"})
 		return
 	}
-	if err := h.checkMediaAccess(c, request.MediaID); err != nil {
+	if err := h.checkPlaybackAccess(c, request.MediaID); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -67,6 +78,10 @@ func (h *PlaybackSessionHandler) Status(c *gin.Context) {
 		h.writeError(c, err)
 		return
 	}
+	if err := h.checkMediaAccess(c, result.Session.MediaID); err != nil {
+		h.writeError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"data": result})
 }
 
@@ -74,6 +89,9 @@ func (h *PlaybackSessionHandler) Heartbeat(c *gin.Context) {
 	var request service.PlaybackSessionHeartbeatRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "播放心跳参数无效"})
+		return
+	}
+	if !h.guardSession(c, !request.Paused) {
 		return
 	}
 	result, err := h.sessions.Heartbeat(c.GetString("user_id"), c.Param("sessionID"), request)
@@ -91,6 +109,9 @@ func (h *PlaybackSessionHandler) Heartbeat(c *gin.Context) {
 }
 
 func (h *PlaybackSessionHandler) Restart(c *gin.Context) {
+	if !h.guardSession(c) {
+		return
+	}
 	var request service.PlaybackSessionRestartRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "播放重启参数无效"})
@@ -129,6 +150,9 @@ func (h *PlaybackSessionHandler) Close(c *gin.Context) {
 }
 
 func (h *PlaybackSessionHandler) Playlist(c *gin.Context) {
+	if !h.guardSession(c) {
+		return
+	}
 	generationID, err := parseGenerationID(c.Param("generationID"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -144,6 +168,9 @@ func (h *PlaybackSessionHandler) Playlist(c *gin.Context) {
 }
 
 func (h *PlaybackSessionHandler) Segment(c *gin.Context) {
+	if !h.guardSession(c) {
+		return
+	}
 	generationID, err := parseGenerationID(c.Param("generationID"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -182,13 +209,27 @@ func (h *PlaybackSessionHandler) checkMediaAccess(c *gin.Context, mediaID string
 		return service.ErrForbidden
 	}
 	userID := c.GetString("user_id")
-	return h.permission.CheckMediaAccess(userID, mediaID, func(id string) (string, error) {
+	err := h.permission.CheckMediaAccess(userID, mediaID, func(id string) (string, error) {
 		media, err := h.mediaRepo.FindByID(id)
 		if err != nil {
 			return "", err
 		}
 		return media.LibraryID, nil
 	})
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (h *PlaybackSessionHandler) checkPlaybackAccess(c *gin.Context, mediaID string) error {
+	if err := h.checkMediaAccess(c, mediaID); err != nil {
+		return err
+	}
+	if h.permission == nil {
+		return service.ErrForbidden
+	}
+	return h.permission.CheckChildPlaybackAccess(c.GetString("user_id"), mediaID)
 }
 
 func (h *PlaybackSessionHandler) writeError(c *gin.Context, err error) {
@@ -199,7 +240,7 @@ func (h *PlaybackSessionHandler) writeError(c *gin.Context, err error) {
 		errors.Is(err, playbacksession.ErrGenerationNotFound),
 		os.IsNotExist(err):
 		status = http.StatusNotFound
-	case errors.Is(err, service.ErrForbidden),
+	case errors.Is(err, service.ErrFamilyLeaseExpired), errors.Is(err, service.ErrForbidden),
 		errors.Is(err, service.ErrContentRestricted),
 		errors.Is(err, service.ErrTimeLimitExceeded):
 		status = http.StatusForbidden
@@ -226,4 +267,20 @@ func parseGenerationID(raw string) (uint64, error) {
 		return 0, errors.New("generation id must be a positive integer")
 	}
 	return value, nil
+}
+
+func (h *PlaybackSessionHandler) guardSession(c *gin.Context, requirePlayback ...bool) bool {
+	result, err := h.sessions.Status(c.GetString("user_id"), c.Param("sessionID"))
+	if err == nil {
+		if len(requirePlayback) > 0 && !requirePlayback[0] {
+			err = h.checkMediaAccess(c, result.Session.MediaID)
+		} else {
+			err = h.checkPlaybackAccess(c, result.Session.MediaID)
+		}
+	}
+	if err != nil {
+		h.writeError(c, err)
+		return false
+	}
+	return true
 }

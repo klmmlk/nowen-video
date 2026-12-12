@@ -1,5 +1,13 @@
 // ==================== 用户 ====================
+export interface ViewingPreferences {
+  large_text: boolean
+  subtitle_language: 'auto' | 'off' | 'zh' | 'en' | 'ja'
+  auto_play_next: boolean
+}
+
 export interface User {
+  child_mode?: boolean
+  viewing_preferences?: Partial<ViewingPreferences>
   id: string
   username: string
   role: 'admin' | 'user'
@@ -208,6 +216,9 @@ export interface Media {
   sort_title: string
   outline: string
   original_plot: string
+  tmdb_rating_data?: string
+  // 字段锁定：JSON 数组字符串，存可锁定字段名；刮削时跳过这些字段。
+  locked_fields?: string
   mpaa: string
   country_code: string
   maker: string
@@ -242,6 +253,9 @@ export interface Series {
   season_count: number
   episode_count: number
   // V2 扩展字段
+  tmdb_rating_data?: string
+  // 字段锁定：JSON 数组字符串，存可锁定字段名；刮削时跳过这些字段。
+  locked_fields?: string
   tmdb_id: number
   douban_id: string
   bangumi_id: number
@@ -702,6 +716,8 @@ export interface DanmakuComment {
 
 // ==================== 权限管理 ====================
 export interface UserPermission {
+  allow_auto_play_next?: boolean
+  child_mode?: boolean
   id: string
   user_id: string
   allowed_libraries: string
@@ -710,6 +726,8 @@ export interface UserPermission {
 }
 
 export interface UpdatePermissionRequest {
+  allow_auto_play_next?: boolean
+  child_mode?: boolean
   allowed_libraries: string
   max_rating_level: string
   daily_time_limit: number
@@ -734,6 +752,8 @@ export interface TMDbSearchResult {
   first_air_date: string
   vote_average: number
   genre_ids: number[]
+  // 候选匹配度：后端用与自动选择同一套信号算出，仅展示用。
+  match_score?: number
 }
 
 // ==================== TMDb图片信息 ====================

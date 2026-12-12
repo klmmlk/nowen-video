@@ -1,3 +1,5 @@
+import FamilyRatingEditor from '@/components/media/FamilyRatingEditor'
+import { episodeLabel } from '@/utils/viewing'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { adminApi, seriesApi, streamApi, userApi } from '@/api'
@@ -9,6 +11,7 @@ import SeriesHero from '@/components/media/SeriesHero'
 import SeriesEpisodeBrowser from '@/components/media/SeriesEpisodeBrowser'
 import SeriesDetailSidebar from '@/components/media/SeriesDetailSidebar'
 import MetadataMatchModal, { type MetadataMatchSource } from '@/components/media/MetadataMatchModal'
+import ScrapeModeDialog, { type ScrapeMode } from '@/components/media/ScrapeModeDialog'
 import ConfirmDialog from '@/components/design-system/ConfirmDialog'
 import { Button, EmptyState, Tag } from '@/components/design-system'
 import { DetailTabs } from '@/ui'
@@ -17,7 +20,7 @@ import { parseDirectMatchId } from '@/utils/parseDirectMatchId'
 import { invalidateMediaListCaches } from '@/utils/invalidateMediaCaches'
 import { bumpPosterVersion } from '@/stores/mediaRefresh'
 import type { Media, MediaPerson, SeasonInfo, Series, WatchHistory } from '@/types'
-import { ChevronDown, ChevronLeft, ChevronUp, FileText, Pencil, RefreshCw } from 'lucide-react'
+import { ChevronLeft, FileText, Pencil, RefreshCw } from 'lucide-react'
 
 const HISTORY_PAGE_SIZE = 50
 const HISTORY_FETCH_CONCURRENCY = 6
@@ -49,7 +52,7 @@ function historyUpdatedAt(history?: WatchHistory) {
 }
 
 function episodeCode(episode: Media) {
-  return `S${String(episode.season_num).padStart(2, '0')}E${String(episode.episode_num).padStart(2, '0')}`
+  return episodeLabel(episode.season_num, episode.episode_num)
 }
 
 function chooseSeriesPlayback(episodes: Media[], historyMap: Record<string, WatchHistory>): SeriesPlaybackChoice {
@@ -144,7 +147,6 @@ export default function SeriesDetailPage() {
   const [seasons, setSeasons] = useState<SeasonInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [isFavorited, setIsFavorited] = useState(false)
-  const [overviewExpanded, setOverviewExpanded] = useState(false)
   const [activeTab, setActiveTab] = useState<SeriesDetailTab>('episodes')
   const [posterVersion, setPosterVersion] = useState<number>(() => Date.now())
   const [historyMap, setHistoryMap] = useState<Record<string, WatchHistory>>({})
@@ -155,6 +157,7 @@ export default function SeriesDetailPage() {
   const [showEditModal, setShowEditModal] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [showUnmatchConfirm, setShowUnmatchConfirm] = useState(false)
+  const [showScrapeModeDialog, setShowScrapeModeDialog] = useState(false)
   const [matchQuery, setMatchQuery] = useState('')
   const [matchResults, setMatchResults] = useState<any[]>([])
   const [matchSearching, setMatchSearching] = useState(false)
@@ -170,6 +173,7 @@ export default function SeriesDetailPage() {
     country: string
     language: string
     studio: string
+    locked_fields: string
   }>({
     title: '',
     orig_title: '',
@@ -180,6 +184,7 @@ export default function SeriesDetailPage() {
     country: '',
     language: '',
     studio: '',
+    locked_fields: '',
   })
 
   const isAdmin = user?.role === 'admin'
@@ -190,7 +195,6 @@ export default function SeriesDetailPage() {
     setLoading(true)
     setHistoryMap({})
     setIsFavorited(false)
-    setOverviewExpanded(false)
     setActiveTab('episodes')
 
     Promise.all([seriesApi.detail(id), seriesApi.seasons(id)])
@@ -266,7 +270,7 @@ export default function SeriesDetailPage() {
         setIsFavorited(true)
       }
     } catch {
-      toast.error('收藏操作失败')
+      toast.error('未能更新想看列表，请重试')
     }
   }
 
@@ -323,7 +327,7 @@ export default function SeriesDetailPage() {
     setMatchSearching(true)
     try {
       if (matchSource === 'tmdb') {
-        const res = await adminApi.searchMetadata(matchQuery, 'tv')
+        const res = await adminApi.searchMetadata(matchQuery, 'tv', series?.year || undefined)
         setMatchResults(res.data.data || [])
         if ((res.data.data || []).length === 0) toast.info('TMDb 未找到匹配结果，请尝试其他关键词或切换数据源')
       } else if (matchSource === 'douban') {
@@ -396,12 +400,18 @@ export default function SeriesDetailPage() {
     }
   }
 
-  const handleRefreshMetadata = async () => {
+  const handleRefreshMetadata = () => {
+    if (!id) return
+    setShowScrapeModeDialog(true)
+  }
+
+  const handleScrapeWithMode = async (mode: ScrapeMode) => {
     if (!id) return
     setScraping(true)
     try {
-      await adminApi.scrapeSeriesMetadata(id)
+      await adminApi.scrapeSeriesMetadata(id, mode)
       await refreshSeriesDetail(id, true)
+      setShowScrapeModeDialog(false)
       toast.success('元数据刷新成功')
     } catch (err) {
       toast.error(formatErrMsg(err, '元数据刷新失败'))
@@ -422,6 +432,7 @@ export default function SeriesDetailPage() {
       country: series.country || '',
       language: series.language || '',
       studio: series.studio || '',
+      locked_fields: series.locked_fields || '',
     })
     setShowEditModal(true)
   }
@@ -463,22 +474,26 @@ export default function SeriesDetailPage() {
 
   if (loading || !series) {
     return (
-      <div className="nv-media-detail-page nv-series-detail-page relative -mx-4 -mt-6 sm:-mx-6 lg:-mx-8" aria-label="剧集详情加载中">
-        <div className="skeleton h-[52px]" />
-        <div className="skeleton h-[360px]" />
-        <div className="mx-auto grid w-full max-w-[var(--nv-content-max)] gap-6 px-[var(--nv-page-gutter)] py-6 lg:grid-cols-[minmax(0,1fr)_328px]">
-          <div className="space-y-4"><div className="skeleton h-12 rounded-[var(--nv-radius-card)]" /><div className="skeleton h-80 rounded-[var(--nv-radius-card)]" /></div>
-          <div className="space-y-4"><div className="skeleton h-52 rounded-[var(--nv-radius-card)]" /><div className="skeleton h-44 rounded-[var(--nv-radius-card)]" /></div>
+      <div className="nv-media-detail-page nv-series-detail-page nv-detail-loading" role="status" aria-label="剧集详情加载中">
+        <div className="skeleton nv-detail-toolbar-skeleton" aria-hidden="true" />
+        <div className="skeleton nv-detail-hero-skeleton" aria-hidden="true" />
+        <div className="nv-detail-content-shell px-[var(--nv-page-gutter)]" aria-hidden="true">
+          <div className="nv-detail-body-grid">
+            <div className="space-y-4">
+              <div className="skeleton h-11 rounded-[var(--nv-radius-card)]" />
+              <div className="skeleton h-44 rounded-[var(--nv-radius-card)]" />
+            </div>
+            <div className="skeleton h-44 rounded-[var(--nv-radius-card)] max-lg:hidden" />
+          </div>
         </div>
       </div>
     )
   }
 
-  const isLongOverview = (series.overview?.length || 0) > 240
   const genres = (series.genres || '').split(',').map((item) => item.trim()).filter(Boolean)
 
   return (
-    <div className="nv-media-detail-page nv-series-detail-page relative -mx-4 -mt-6 sm:-mx-6 lg:-mx-8">
+    <div className="nv-media-detail-page nv-series-detail-page nv-detail-content-ready relative">
       <div className="nv-detail-local-toolbar">
         <Button type="button" variant="ghost" size="sm" className="nv-detail-back-button" onClick={handleBack} aria-label="返回">
           <ChevronLeft size={15} aria-hidden="true" />
@@ -523,6 +538,8 @@ export default function SeriesDetailPage() {
         onShare={handleShare}
       />
 
+      {isAdmin && <div className="mx-auto w-full max-w-[var(--nv-content-max)] px-[var(--nv-page-gutter)] pt-5"><FamilyRatingEditor id={series.id} series tmdbRatingData={series.tmdb_rating_data} /></div>}
+
       <div className="nv-detail-content-shell mx-auto w-full max-w-[var(--nv-content-max)] px-[var(--nv-page-gutter)] py-6">
         <div className="nv-detail-body-grid">
           <main className="nv-detail-main-column min-w-0">
@@ -538,7 +555,7 @@ export default function SeriesDetailPage() {
               ]}
             />
 
-            <section id="series-episodes" className="nv-detail-content-section nv-detail-tab-panel nv-series-episodes-panel" role="tabpanel" aria-labelledby="series-tab-episodes" hidden={activeTab !== 'episodes'}>
+            <section id="series-episodes" className="nv-detail-content-section nv-detail-tab-panel nv-series-episodes-panel" role="tabpanel" tabIndex={0} aria-labelledby="series-tab-episodes" hidden={activeTab !== 'episodes'}>
               <div className="nv-series-tab-heading">
                 <div>
                   <span className="nv-series-tab-eyebrow">EPISODES</span>
@@ -556,21 +573,9 @@ export default function SeriesDetailPage() {
               />
             </section>
 
-            <section id="series-overview" className="nv-detail-content-section nv-detail-tab-panel nv-series-overview-panel" role="tabpanel" aria-labelledby="series-tab-overview" hidden={activeTab !== 'overview'}>
-              {series.overview ? (
-                <div className="nv-series-overview-copy">
-                  <span className="nv-series-tab-eyebrow">OVERVIEW</span>
-                  <h2>剧情简介</h2>
-                  {series.orig_title && series.orig_title !== series.title && <p className="nv-series-overview-original">{series.orig_title}</p>}
-                  <p className={!overviewExpanded && isLongOverview ? 'line-clamp-4' : undefined}>{series.overview}</p>
-                  {isLongOverview && (
-                    <Button type="button" variant="ghost" size="sm" className="nv-series-overview-toggle" onClick={() => setOverviewExpanded((expanded) => !expanded)}>
-                      {overviewExpanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-                      {overviewExpanded ? '收起' : '展开全部'}
-                    </Button>
-                  )}
-                </div>
-              ) : (
+            <section id="series-overview" className="nv-detail-content-section nv-detail-tab-panel nv-series-overview-panel" role="tabpanel" tabIndex={0} aria-labelledby="series-tab-overview" hidden={activeTab !== 'overview'}>
+              {/* 简介全文只在 Hero 出现一次（可展开），这里只保留无简介时的空态与类型。 */}
+              {!series.overview && (
                 <EmptyState className="nv-detail-tab-empty-state" icon={<FileText size={23} aria-hidden="true" />} title="暂无简介" description="当前剧集暂未提供剧情简介或相关文字信息。" />
               )}
 
@@ -586,7 +591,7 @@ export default function SeriesDetailPage() {
               )}
             </section>
 
-            <section id="series-cast" className="nv-detail-content-section nv-detail-tab-panel" role="tabpanel" aria-labelledby="series-tab-cast" hidden={activeTab !== 'cast'}>
+            <section id="series-cast" className="nv-detail-content-section nv-detail-tab-panel" role="tabpanel" tabIndex={0} aria-labelledby="series-tab-cast" hidden={activeTab !== 'cast'}>
               <CastGrid persons={persons} />
             </section>
           </main>
@@ -640,6 +645,14 @@ export default function SeriesDetailPage() {
           onConfirm={handleUnmatch}
           onClose={() => setShowUnmatchConfirm(false)}
           tone="warning"
+        />
+      )}
+
+      {showScrapeModeDialog && (
+        <ScrapeModeDialog
+          onConfirm={(mode) => void handleScrapeWithMode(mode)}
+          onClose={() => setShowScrapeModeDialog(false)}
+          confirming={scraping}
         />
       )}
 

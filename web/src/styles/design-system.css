@@ -4,11 +4,13 @@
  * This file translates Navi's visual grammar into Nowen semantic tokens.
  * Product components consume --nv-* roles only; Navi brand/token names are
  * intentionally not copied into Nowen Video.
+ *
+ * 令牌归属：视觉令牌（颜色 / 圆角 / 侧边栏宽 / 间距 / 阴影 / 氛围光）
+ * 的唯一来源是 ui-theme.css，本文件不再定义它们。本文件只保留
+ * 组件样式、字号与行高、动效、层级、断点，以及状态色语义值。
  */
 
 :root {
-  color-scheme: dark;
-
   /* Status colors are semantic only. They are not the product chrome. */
   --nv-status-success: #6fbf88;
   --nv-status-warning: #d7a85c;
@@ -16,24 +18,15 @@
   --nv-status-rating: #d8b565;
   --nv-status-info: #79a9c9;
 
-  /* Compatibility aliases for callers still using the historical token names.
-     They intentionally resolve to the restrained neutral accent, not cyan. */
-  --nv-brand-cyan-50: #f5f1f6;
-  --nv-brand-cyan-100: #ece6ed;
-  --nv-brand-cyan-300: #bcaabd;
-  --nv-brand-cyan-400: #a18aa3;
-  --nv-brand-cyan-500: #8d758f;
-  --nv-brand-cyan-600: #78647a;
-  --nv-ambient-purple: #8d758f;
-
   /* Typography
    * 不依赖网络字体:各平台系统 UI 字体本身质量足够(macOS/iOS 为 SF Pro,
    * Windows 11 为 Segoe UI Variable),离线的 NAS 部署也能正常渲染。
    * 拉丁字形取自系统字体,中文回落到 PingFang SC / Microsoft YaHei。
    * 三个角色:sans 正文、display 标题(配紧字距)、mono 技术数据。 */
-  --nv-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --nv-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --nv-font-mono: ui-monospace, SFMono-Regular, "SF Mono", "Cascadia Code", "Segoe UI Mono", Consolas, "Liberation Mono", monospace;
+  --nv-font-sans: var(--font-ui);
+  --nv-font-display: var(--font-ui);
+  --nv-font-editorial: var(--font-editorial);
+  --nv-font-mono: var(--font-technical);
   --nv-font-brand: var(--nv-font-display);
   --nv-type-display: clamp(2rem, 1.55rem + 1.5vw, 3.125rem);
   --nv-type-h1: clamp(1.65rem, 1.4rem + .9vw, 2.35rem);
@@ -63,36 +56,13 @@
   --nv-space-12: 3rem;
   --nv-space-16: 4rem;
 
-  /* Radius roles mirror the reference hierarchy: controls < cards < popovers. */
-  --nv-radius-sm: 8px;
-  --nv-radius-control: 10px;
-  --nv-radius-card: 12px;
-  --nv-radius-container: 14px;
-  --nv-radius-popover: 16px;
-  --nv-radius-modal: 18px;
-  --nv-radius-hero: 16px;
-  --nv-radius-pill: 999px;
-
-  /* Layout */
-  --nv-rail-width: 72px;
-  --nv-sidebar-expanded: 72px;
-  --nv-sidebar-collapsed: 72px;
-  --nv-topbar-height: 56px;
-  --nv-content-max: 120rem;
-  --nv-content-wide-max: 120rem;
-  --nv-page-gutter: clamp(16px, 1.4vw, 20px);
-  --nv-section-gap: clamp(24px, 2.2vw, 32px);
-  --nv-grid-column: 192px;
-  --nv-grid-gap-x: clamp(12px, 1vw, 16px);
-  --nv-grid-gap-y: clamp(20px, 1.8vw, 28px);
-  --nv-grid-gap: var(--nv-grid-gap-x);
-
   /* Motion: reference uses quick opacity/background/2-4px translation. */
-  --nv-motion-fast: 120ms;
-  --nv-motion-normal: 180ms;
-  --nv-motion-slow: 200ms;
-  --nv-ease-standard: cubic-bezier(.2, .72, .2, 1);
-  --nv-ease-emphasized: cubic-bezier(.2, .8, .2, 1);
+  --nv-motion-fast: 160ms;
+  --nv-motion-normal: 260ms;
+  --nv-motion-slow: 360ms;
+  --nv-ease-standard: cubic-bezier(.4, 0, .2, 1);
+  --nv-ease-emphasized: cubic-bezier(.22, 1, .36, 1);
+  --nv-ease-playful: cubic-bezier(.34, 1.46, .64, 1);
 
   --nv-z-base: 0;
   --nv-z-sticky: 20;
@@ -108,96 +78,8 @@
   --nv-bp-wide: 120rem;
 }
 
-:root,
-[data-theme="dark"] {
-  color-scheme: dark;
-  --nv-bg-canvas: #0b090d;
-  --nv-bg-surface: #0e0d10;
-  --nv-bg-surface-soft: #121014;
-  --nv-bg-elevated: #171019;
-  --nv-bg-poster: #181119;
-  --nv-bg-control: rgba(255, 255, 255, .026);
-  --nv-fill-hover: rgba(255, 255, 255, .052);
-  --nv-fill-active: rgba(255, 255, 255, .082);
-  --nv-bg-hover: var(--nv-fill-hover);
-  --nv-bg-active: var(--nv-fill-active);
-  --nv-bg-overlay: rgba(4, 3, 5, .76);
-
-  --nv-text-primary: #f5f1f6;
-  --nv-text-secondary: rgba(245, 241, 246, .72);
-  --nv-text-tertiary: rgba(245, 241, 246, .46);
-  --nv-text-disabled: rgba(245, 241, 246, .28);
-  --nv-text-on-brand: #0b090d;
-
-  --nv-border-subtle: rgba(255, 255, 255, .055);
-  --nv-border-default: rgba(255, 255, 255, .08);
-  --nv-border-hover: rgba(255, 255, 255, .15);
-  --nv-border-strong: rgba(255, 255, 255, .16);
-
-  /* Primary actions are neutral/light like the reference. The muted plum is
-     reserved for small selection/status hints, never a page-wide highlight. */
-  --nv-action-primary: #f5f1f6;
-  --nv-action-primary-hover: #ffffff;
-  --nv-action-primary-active: #ddd5df;
-  --nv-action-muted: #a18aa3;
-  --nv-action-muted-hover: #b19bb3;
-  --nv-focus-ring: rgba(245, 241, 246, .34);
-
-  --nv-shadow-card: 0 10px 28px rgba(0, 0, 0, .22);
-  --nv-shadow-card-hover: 0 18px 38px rgba(0, 0, 0, .36);
-  --nv-shadow-elevated: 0 20px 48px rgba(0, 0, 0, .42);
-  --nv-shadow-focus: 0 0 0 3px rgba(245, 241, 246, .09);
-
-  --nv-ambient-cyan: transparent;
-  --nv-ambient-purple-soft: transparent;
-  --nv-hero-scrim: linear-gradient(90deg, rgba(11, 9, 13, .97) 0%, rgba(11, 9, 13, .83) 37%, rgba(11, 9, 13, .36) 72%, rgba(11, 9, 13, .16) 100%);
-  --nv-hero-bottom-scrim: linear-gradient(0deg, #0b090d 0%, rgba(11, 9, 13, .78) 38%, rgba(11, 9, 13, .08) 86%, transparent 100%);
-}
-
-/* Keep the existing theme capability without creating a second visual system.
-   The light palette preserves the same neutral hierarchy and control geometry. */
-[data-theme="light"] {
-  color-scheme: light;
-  --nv-bg-canvas: #f3f0f4;
-  --nv-bg-surface: #f8f6f8;
-  --nv-bg-surface-soft: #ece8ed;
-  --nv-bg-elevated: #ffffff;
-  --nv-bg-poster: #e7e1e8;
-  --nv-bg-control: rgba(31, 25, 33, .035);
-  --nv-fill-hover: rgba(31, 25, 33, .055);
-  --nv-fill-active: rgba(31, 25, 33, .085);
-  --nv-bg-hover: var(--nv-fill-hover);
-  --nv-bg-active: var(--nv-fill-active);
-  --nv-bg-overlay: rgba(20, 16, 22, .38);
-
-  --nv-text-primary: #211c23;
-  --nv-text-secondary: rgba(33, 28, 35, .70);
-  --nv-text-tertiary: rgba(33, 28, 35, .48);
-  --nv-text-disabled: rgba(33, 28, 35, .30);
-  --nv-text-on-brand: #ffffff;
-
-  --nv-border-subtle: rgba(33, 28, 35, .055);
-  --nv-border-default: rgba(33, 28, 35, .09);
-  --nv-border-hover: rgba(33, 28, 35, .16);
-  --nv-border-strong: rgba(33, 28, 35, .18);
-
-  --nv-action-primary: #332b35;
-  --nv-action-primary-hover: #211c23;
-  --nv-action-primary-active: #493d4c;
-  --nv-action-muted: #78647a;
-  --nv-action-muted-hover: #665368;
-  --nv-focus-ring: rgba(33, 28, 35, .28);
-
-  --nv-shadow-card: 0 8px 24px rgba(28, 20, 31, .07);
-  --nv-shadow-card-hover: 0 16px 34px rgba(28, 20, 31, .12);
-  --nv-shadow-elevated: 0 18px 44px rgba(28, 20, 31, .16);
-  --nv-shadow-focus: 0 0 0 3px rgba(33, 28, 35, .08);
-
-  --nv-ambient-cyan: transparent;
-  --nv-ambient-purple-soft: transparent;
-  --nv-hero-scrim: linear-gradient(90deg, rgba(243, 240, 244, .98) 0%, rgba(243, 240, 244, .88) 38%, rgba(243, 240, 244, .42) 72%, rgba(243, 240, 244, .12) 100%);
-  --nv-hero-bottom-scrim: linear-gradient(0deg, #f3f0f4 0%, rgba(243, 240, 244, .82) 38%, transparent 86%);
-}
+/* 主题令牌（颜色 / 圆角 / 布局尺寸 / 阴影 / 氛围光）已冻结到 ui-theme.css，
+   本文件不再重复定义深浅两套主题块，避免两个来源打架。 */
 
 html,
 body,
@@ -336,10 +218,8 @@ body {
   align-items: center;
   padding: 12px 8px 10px;
   border-right: 1px solid var(--nv-border-default);
-  background: #0d0a0e;
+  /* 背景色由 ui-navigation.css 的 --nv-bg-sidebar 令牌决定（ui-theme.css 定义）。 */
 }
-
-[data-theme="light"] .nv-rail { background: #eee9ef; }
 
 .nv-rail-brand {
   width: 40px;
@@ -434,10 +314,6 @@ body {
   padding-top: 8px;
 }
 
-.nv-mobile-nav {
-  display: none;
-}
-
 /* -------------------------------------------------------------------------- */
 /* Page rhythm                                                                 */
 /* -------------------------------------------------------------------------- */
@@ -517,8 +393,12 @@ body {
   transition: background-color var(--nv-motion-fast) var(--nv-ease-standard), border-color var(--nv-motion-fast) var(--nv-ease-standard), color var(--nv-motion-fast) var(--nv-ease-standard), box-shadow var(--nv-motion-fast) var(--nv-ease-standard), transform var(--nv-motion-fast) var(--nv-ease-standard);
 }
 
-.nv-button:hover { transform: translateY(-1px); }
-.nv-button:active { transform: translateY(0); }
+.nv-button > svg { flex-shrink: 0; }
+
+@media (hover: hover) and (pointer: fine) {
+  .nv-button:not(:disabled, [aria-disabled="true"]):hover { transform: translateY(-1px); }
+}
+
 .nv-button:disabled,
 .nv-button[aria-disabled="true"] {
   cursor: not-allowed;
@@ -532,7 +412,6 @@ body {
   color: var(--nv-text-on-brand);
   box-shadow: none;
 }
-.nv-button[data-variant="primary"]:hover { background: var(--nv-action-primary-hover); }
 .nv-button[data-variant="primary"]:active { background: var(--nv-action-primary-active); }
 
 .nv-button[data-variant="secondary"] {
@@ -540,31 +419,16 @@ body {
   background: rgba(255, 255, 255, .025);
   color: var(--nv-text-secondary);
 }
-.nv-button[data-variant="secondary"]:hover {
-  border-color: var(--nv-border-hover);
-  background: var(--nv-fill-hover);
-  color: var(--nv-text-primary);
-}
-
 .nv-button[data-variant="ghost"] {
   border-color: transparent;
   background: transparent;
   color: var(--nv-text-tertiary);
 }
-.nv-button[data-variant="ghost"]:hover {
-  background: var(--nv-fill-hover);
-  color: var(--nv-text-primary);
-}
-
 .nv-button[data-variant="danger"] {
   border-color: color-mix(in srgb, var(--nv-status-danger) 25%, transparent);
   background: color-mix(in srgb, var(--nv-status-danger) 9%, transparent);
   color: var(--nv-status-danger);
 }
-.nv-button[data-variant="danger"]:hover {
-  background: color-mix(in srgb, var(--nv-status-danger) 14%, transparent);
-}
-
 .nv-button[data-size="sm"] { min-height: 30px; padding: 0 9px; font-size: .75rem; }
 .nv-button[data-size="lg"] { min-height: 40px; padding: 0 15px; font-size: .875rem; }
 .nv-button[data-icon-only="true"] { width: 34px; padding: 0; }
@@ -712,18 +576,7 @@ body {
   height: 100%;
   display: block;
   object-fit: cover;
-  transition: filter var(--nv-motion-normal) var(--nv-ease-standard);
 }
-
-.nv-media-card:hover .nv-media-card-poster,
-.nv-media-card:focus-within .nv-media-card-poster {
-  transform: translateY(-3px);
-  border-color: var(--nv-border-default);
-  box-shadow: var(--nv-shadow-card-hover);
-}
-
-.nv-media-card:hover .nv-media-card-poster > img,
-.nv-media-card:focus-within .nv-media-card-poster > img { filter: brightness(.82); }
 
 .nv-media-card-overlay {
   position: absolute;
@@ -740,16 +593,24 @@ body {
 .nv-media-card:focus-within .nv-media-card-overlay { opacity: 1; }
 
 .nv-media-card-play {
-  width: 36px !important;
-  min-height: 36px !important;
+  width: 44px !important;
+  min-height: 44px !important;
   border-radius: 999px !important;
-  transform: translateY(3px);
+  transform: translateY(8px) scale(0.84);
   opacity: 0;
-  transition: opacity var(--nv-motion-normal) var(--nv-ease-standard), transform var(--nv-motion-normal) var(--nv-ease-standard) !important;
+  box-shadow: 0 10px 26px -4px var(--color-glow), 0 4px 12px rgba(0, 0, 0, .35) !important;
+  transition:
+    opacity var(--nv-motion-normal) var(--nv-ease-standard),
+    transform 320ms var(--nv-ease-playful),
+    box-shadow var(--nv-motion-normal) var(--nv-ease-standard) !important;
 }
 
 .nv-media-card:hover .nv-media-card-play,
-.nv-media-card:focus-within .nv-media-card-play { transform: translateY(0); opacity: 1; }
+.nv-media-card:focus-within .nv-media-card-play { transform: translateY(0) scale(1); opacity: 1; }
+
+.nv-media-card-play:hover {
+  transform: scale(1.1) !important;
+}
 
 .nv-media-card-badge {
   transition: opacity var(--nv-motion-fast) var(--nv-ease-standard);
@@ -797,27 +658,41 @@ body {
 /* -------------------------------------------------------------------------- */
 
 .nv-modal-backdrop {
+  --nv-modal-edge: clamp(12px, 2.2vw, 24px);
   position: fixed;
-  inset: 0;
+  inset: var(--nv-modal-viewport-top, 0px) 0 auto;
+  height: 100vh;
+  height: var(--nv-modal-viewport-height, 100dvh);
+  container: nv-modal-viewport / size;
   z-index: var(--nv-z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow-y: auto;
-  padding: 20px;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  padding:
+    max(var(--nv-modal-edge), env(safe-area-inset-top, 0px))
+    max(var(--nv-modal-edge), env(safe-area-inset-right, 0px))
+    max(var(--nv-modal-edge), env(safe-area-inset-bottom, 0px))
+    max(var(--nv-modal-edge), env(safe-area-inset-left, 0px));
   background: var(--nv-bg-overlay);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .nv-modal-sheet {
   position: relative;
   width: 100%;
-  max-height: min(88vh, 900px);
+  min-width: 0;
+  max-height: min(100%, 88vh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--nv-border-default);
+  border: 1px solid var(--color-glass-border);
   border-radius: var(--nv-radius-modal);
-  background: var(--nv-bg-elevated);
+  background: var(--color-glass-strong);
+  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
   color: var(--nv-text-primary);
   box-shadow: var(--nv-shadow-elevated);
 }
@@ -827,6 +702,7 @@ body {
   align-items: flex-start;
   gap: 11px;
   flex: 0 0 auto;
+  overflow-wrap: anywhere;
   padding: 16px 18px 13px;
   border-bottom: 1px solid var(--nv-border-subtle);
 }
@@ -844,28 +720,28 @@ body {
 
 .nv-modal-title { margin: 0; color: var(--nv-text-primary); font-size: .9375rem; font-weight: 650; line-height: 1.35; }
 .nv-modal-description { margin-top: 3px; color: var(--nv-text-tertiary); font-size: .75rem; line-height: 1.5; }
-.nv-modal-body { min-height: 0; flex: 1 1 auto; overflow-y: auto; padding: 16px 18px; }
+.nv-modal-body { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 16px 18px; }
 .nv-modal-footer { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--nv-border-subtle); }
 
-/* Skeletons are low contrast and never neon. */
+@container nv-modal-viewport (max-height: 220px) {
+  .nv-modal-sheet { overflow-y: auto; overscroll-behavior: contain; }
+  .nv-modal-body { flex: 0 0 auto; overflow: visible; }
+}
+
+/* Static placeholders keep large loading grids from repainting every frame. */
 .skeleton {
-  position: relative;
-  overflow: hidden;
   border-radius: var(--nv-radius-sm);
-  background: linear-gradient(90deg, var(--nv-bg-surface-soft) 24%, rgba(255,255,255,.045) 50%, var(--nv-bg-surface-soft) 76%);
-  background-size: 200% 100%;
+  background: var(--nv-bg-surface-soft);
 }
 
 :where(input, textarea, select):not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
   border-radius: var(--nv-radius-control);
 }
 
-@media (max-width: 63.999rem) {
-  :root { --nv-grid-column: 176px; }
-}
-
 @media (max-width: 47.999rem) {
-  :root { --nv-page-gutter: 14px; --nv-section-gap: 24px; }
+  /* --nv-grid-column 的 ≤64rem 覆盖已移到 ui-theme.css；
+     --nv-page-gutter / --nv-section-gap 的移动端值由 ui-theme.css 与
+     ui-interactions-responsive.css（最后加载）负责，这里不再重复定义。 */
 
   .nv-rail { display: none; }
   .nv-topbar { min-height: 50px; padding-inline: 14px; }
@@ -875,33 +751,13 @@ body {
   .nv-section-header { align-items: center; }
   .nv-media-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 10px; }
 
-  .nv-mobile-nav {
-    position: fixed;
-    z-index: 55;
-    left: 8px;
-    right: 8px;
-    bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    height: 58px;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    align-items: stretch;
-    padding: 4px;
-    border: 1px solid var(--nv-border-default);
-    border-radius: 16px;
-    background: color-mix(in srgb, var(--nv-bg-elevated) 94%, transparent);
-    box-shadow: var(--nv-shadow-elevated);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-  }
+  .nv-modal-backdrop { align-items: flex-end; }
+}
 
-  .nv-mobile-nav .nv-rail-item {
-    width: auto;
-    min-height: 48px;
-    border-radius: 11px;
-  }
-
-  .nv-modal-backdrop { align-items: flex-end; padding: 10px; }
-  .nv-modal-sheet { max-height: min(92vh, 900px); border-radius: var(--nv-radius-modal); }
+@media (max-height: 500px) {
+  .nv-modal-backdrop { --nv-modal-edge: 8px; }
+  .nv-modal-header,
+  .nv-modal-footer { padding-block: 8px; }
 }
 
 @media (max-width: 29.999rem) {

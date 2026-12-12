@@ -1,16 +1,18 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type SyntheticEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'framer-motion'
+import { Link } from 'react-router-dom'
+import { AnimatePresence, domMax, LazyMotion, m, useReducedMotion, type PanInfo } from 'framer-motion'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { buttonClassName } from '@/components/design-system'
 import { streamApi } from '@/api'
 import { useTranslation } from '@/i18n'
+import { springDefault } from '@/lib/motion'
 import type { RecommendedMedia, MixedItem, Media } from '@/types'
 import { MediaHeroContent } from '@/ui'
 
-const AUTO_PLAY_INTERVAL = 7000
 const SWIPE_THRESHOLD = 50
 const SWIPE_VELOCITY = 300
-const CLICK_DRAG_GUARD_THRESHOLD = 6
+/** 自动轮播间隔：无交互时每 6 秒切到下一张（悬停/聚焦/不可见/减弱动效时暂停）。 */
+const AUTOPLAY_DELAY_MS = 6000
 
 // A stale media record can still advertise a backdrop whose file has already
 // disappeared. Remember failed endpoints for this page lifetime so the carousel
@@ -184,11 +186,8 @@ export default function HeroCarousel({
   watchStateByMediaId = {},
 }: HeroCarouselProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const prefersReducedMotion = useReducedMotion()
   const containerRef = useRef<HTMLElement>(null)
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const suppressNavigationRef = useRef(false)
 
   const items = useMemo(() => {
     if (rawItems.length > 0) return rawItems.slice(0, maxItems)
@@ -199,9 +198,10 @@ export default function HeroCarousel({
   }, [rawItems, fallbackItems, maxItems, t])
 
   const [current, setCurrent] = useState(0)
-  const [isHovering, setIsHovering] = useState(false)
   const [isInViewport, setIsInViewport] = useState(true)
   const [isPageVisible, setIsPageVisible] = useState(() => document.visibilityState !== 'hidden')
+  /** 悬停或键盘聚焦在轮播内时暂停自动轮播，移开后恢复。 */
+  const [isPaused, setIsPaused] = useState(false)
 
   useEffect(() => {
     if (current >= items.length && items.length > 0) setCurrent(0)
@@ -235,19 +235,18 @@ export default function HeroCarousel({
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
   }, [])
 
+  // 自动轮播：每次切图后重新计时；悬停/聚焦、滚出视口、切到后台、
+  // 开启减弱动效时停用（计时器不启动，当前张静止）。
   useEffect(() => {
-    if (timerRef.current) clearInterval(timerRef.current)
-    if (items.length <= 1 || isHovering || !isInViewport || !isPageVisible) return
-
-    timerRef.current = setInterval(goNext, AUTO_PLAY_INTERVAL)
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current)
-    }
-  }, [goNext, isHovering, isInViewport, isPageVisible, items.length])
+    if (items.length <= 1 || prefersReducedMotion || !isInViewport || !isPageVisible || isPaused) return
+    const timer = window.setTimeout(goNext, AUTOPLAY_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [current, items.length, prefersReducedMotion, isInViewport, isPageVisible, isPaused, goNext])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isInViewport || !isPageVisible) return
+      if (!isInViewport || !isPageVisible || !containerRef.current?.contains(document.activeElement)) return
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable=true]')) return
 
       if (event.key === 'ArrowLeft') {
         event.preventDefault()
@@ -262,13 +261,6 @@ export default function HeroCarousel({
   }, [goNext, goPrev, isInViewport, isPageVisible])
 
   const handleDragEnd = useCallback((_: unknown, info: PanInfo) => {
-    if (Math.abs(info.offset.x) > CLICK_DRAG_GUARD_THRESHOLD) {
-      suppressNavigationRef.current = true
-      window.setTimeout(() => {
-        suppressNavigationRef.current = false
-      }, 0)
-    }
-
     if (Math.abs(info.offset.x) > SWIPE_THRESHOLD || Math.abs(info.velocity.x) > SWIPE_VELOCITY) {
       if (info.offset.x > 0) goPrev()
       else goNext()
@@ -280,130 +272,117 @@ export default function HeroCarousel({
   if (!item) return null
 
   const artwork = getHeroArtwork(item.media)
+  const detailPath = getHeroDetailPath(item.media)
   const watchState = watchStateByMediaId[item.media.id]
   const progress = watchState?.duration > 0
     ? Math.max(0, Math.min(100, Math.round((watchState.position / watchState.duration) * 100)))
     : 0
 
-  const openCurrentDetail = () => {
-    if (suppressNavigationRef.current) return
-    navigate(getHeroDetailPath(item.media))
-  }
-
   return (
     <section
       ref={containerRef}
-      className="nv-hero-carousel relative isolate cursor-pointer overflow-hidden rounded-[var(--nv-radius-hero)] border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-surface)] shadow-[var(--nv-shadow-card)]"
+      className="nv-hero-carousel relative isolate overflow-hidden rounded-[var(--nv-radius-hero)] border border-[var(--nv-border-subtle)] bg-[var(--nv-bg-surface)] shadow-[var(--nv-shadow-card)]"
       role="region"
       aria-roledescription="carousel"
-      aria-label={`${t('home.recommended')}：${item.media.title}，点击查看详情`}
-      title="点击查看详情"
-      onClick={openCurrentDetail}
-      onMouseEnter={() => setIsHovering(true)}
-      onMouseLeave={() => setIsHovering(false)}
+      aria-label={`${t('home.recommended')}：${item.media.title}`}
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+      onFocus={() => setIsPaused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsPaused(false)
+      }}
     >
-      <AnimatePresence initial={false} mode="sync">
-        <motion.div
-          key={`hero-${item.media.id}`}
-          className="absolute inset-0"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: prefersReducedMotion ? 0.1 : 0.28, ease: 'easeOut' }}
-          drag={items.length > 1 ? 'x' : false}
-          dragConstraints={{ left: 0, right: 0 }}
-          dragElastic={0.08}
-          onDragEnd={handleDragEnd}
-        >
-          {artwork.primary && (
-            <img
-              src={artwork.primary}
-              alt=""
-              data-artwork-kind={artwork.isBackdrop ? 'backdrop' : 'poster'}
-              className={`h-full w-full select-none object-cover object-center${artwork.isBackdrop ? '' : ' scale-110 blur-2xl'}`}
-              loading="eager"
-              decoding="async"
-              draggable={false}
-              onError={(event) => handleArtworkError(event, artwork.fallback)}
-            />
-          )}
-        </motion.div>
-      </AnimatePresence>
+      <LazyMotion features={domMax} strict>
+        <AnimatePresence initial={false} mode="sync">
+          <m.div
+            key={`hero-${item.media.id}`}
+            className="absolute inset-0"
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={prefersReducedMotion ? { duration: 0 } : springDefault}
+            drag={items.length > 1 ? 'x' : false}
+            dragConstraints={{ left: 0, right: 0 }}
+            dragElastic={prefersReducedMotion ? 0 : 0.08}
+            dragMomentum={false}
+            onDragEnd={handleDragEnd}
+          >
+            {artwork.primary && (
+              <img
+                src={artwork.primary}
+                alt=""
+                data-artwork-kind={artwork.isBackdrop ? 'backdrop' : 'poster'}
+                className={`h-full w-full select-none object-cover object-center${artwork.isBackdrop ? '' : ' scale-110 blur-2xl'}`}
+                loading="eager"
+                decoding="async"
+                draggable={false}
+                onError={(event) => handleArtworkError(event, artwork.fallback)}
+              />
+            )}
+          </m.div>
+        </AnimatePresence>
+      </LazyMotion>
 
       <div className="pointer-events-none absolute inset-0" style={{ background: 'var(--nv-hero-scrim)' }} />
       <div className="pointer-events-none absolute inset-0" style={{ background: 'var(--nv-hero-bottom-scrim)' }} />
 
-      <div className="nv-home-hero-foreground relative z-10">
+      <div className="nv-home-hero-foreground">
         <div className="nv-home-hero-content flex min-w-0 flex-col justify-center">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={`hero-content-${item.media.id}`}
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-              transition={{ duration: prefersReducedMotion ? 0.1 : 0.2 }}
-            >
-              <MediaHeroContent
-                media={item.media}
-                inlineBadges
-                supplemental={watchState?.duration > 0 ? (
-                  <div className="nv-home-hero-watch-progress" aria-label={`已观看 ${progress}%`}>
-                    <div className="nv-home-hero-watch-progress-label">
-                      上次观看至 {formatClock(watchState.position)} / {formatClock(watchState.duration)}
-                    </div>
-                    <div className="nv-home-hero-watch-progress-track">
-                      <span style={{ width: `${progress}%` }} />
-                    </div>
+          <m.div
+            key={`hero-content-${item.media.id}`}
+            initial={prefersReducedMotion ? false : { opacity: .75 }}
+            animate={{ opacity: 1 }}
+            transition={springDefault}
+          >
+            <MediaHeroContent
+              media={item.media}
+              eyebrow={item.reason ? item.reason : undefined}
+              title={<Link className="nv-home-hero-title-link" to={detailPath} title={item.media.title}>{item.media.title}</Link>}
+              inlineBadges
+              actions={(
+                <Link to={isSeriesProxy(item.media) ? detailPath : `/play/${item.media.id}`}
+                  className={buttonClassName({ variant: 'primary', size: 'lg' })}>
+                  {isSeriesProxy(item.media) ? t('family.chooseEpisode') : watchState?.position > 0 ? t('family.resume') : t('home.playNow')}
+                </Link>
+              )}
+              supplemental={watchState?.duration > 0 ? (
+                <div className="nv-home-hero-watch-progress" aria-label={`已观看 ${progress}%`}>
+                  <div className="nv-home-hero-watch-progress-label">
+                    上次观看至 {formatClock(watchState.position)} / {formatClock(watchState.duration)}
                   </div>
-                ) : undefined}
-              />
-            </motion.div>
-          </AnimatePresence>
+                  <div className="nv-home-hero-watch-progress-track">
+                    <span style={{ width: `${progress}%` }} />
+                  </div>
+                </div>
+              ) : undefined}
+            />
+          </m.div>
         </div>
       </div>
 
-      {items.length > 1 && isHovering && (
-        <>
-          <button
-            type="button"
-            className="absolute left-3 top-1/2 z-30 grid h-12 w-8 -translate-y-1/2 place-items-center rounded-[5px] border border-black/10 bg-white/90 text-neutral-800 shadow-md backdrop-blur-sm transition-colors hover:bg-white focus-visible:bg-white"
-            onClick={(event) => {
-              event.stopPropagation()
-              goPrev()
-            }}
-            aria-label="上一张"
-            title="上一张"
-          >
-            <ChevronLeft size={20} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="absolute right-3 top-1/2 z-30 grid h-12 w-8 -translate-y-1/2 place-items-center rounded-[5px] border border-black/10 bg-white/90 text-neutral-800 shadow-md backdrop-blur-sm transition-colors hover:bg-white focus-visible:bg-white"
-            onClick={(event) => {
-              event.stopPropagation()
-              goNext()
-            }}
-            aria-label="下一张"
-            title="下一张"
-          >
-            <ChevronRight size={20} aria-hidden="true" />
-          </button>
-        </>
-      )}
-
       {items.length > 1 && (
-        <div
-          className="nv-home-hero-indicators pointer-events-none absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5"
-          aria-hidden="true"
-        >
-          {items.map((recommendation, index) => (
-            <span
-              key={recommendation.media.id}
-              className={`nv-home-hero-indicator block h-1.5 w-1.5 rounded-full shadow-sm transition-opacity duration-200 ${
-                index === current ? 'opacity-95' : 'opacity-35'
-              }`}
-            />
-          ))}
+        <div className="nv-home-hero-controls">
+          <div className="nv-home-hero-indicators flex items-center gap-1.5">
+            {items.map((recommendation, index) => (
+              <button
+                key={recommendation.media.id}
+                type="button"
+                className="nv-home-hero-indicator"
+                data-active={index === current || undefined}
+                aria-label={`第 ${index + 1} 张`}
+                aria-current={index === current || undefined}
+                onClick={() => setCurrent(index)}
+              />
+            ))}
+          </div>
+          <div className="nv-home-hero-arrows">
+            <button type="button" className="nv-home-hero-arrow" onClick={goPrev} aria-label="上一张">
+              <ChevronLeft size={20} aria-hidden="true" />
+            </button>
+            <button type="button" className="nv-home-hero-arrow" onClick={goNext} aria-label="下一张">
+              <ChevronRight size={20} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
     </section>

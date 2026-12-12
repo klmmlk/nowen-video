@@ -1,32 +1,19 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { Media, MediaPlayInfo, MediaPerson } from '@/types'
+import type { Media, MediaPerson } from '@/types'
 import { Button, EmptyState, Tag } from '@/components/design-system'
-import { ChevronDown, ChevronUp, ExternalLink, FileText, Info, Shapes, Tags } from 'lucide-react'
+import { ChevronDown, ChevronUp, ExternalLink, FileText, Info, Tags } from 'lucide-react'
 import clsx from 'clsx'
 import { useTranslation } from '@/i18n'
+import { formatDuration, getDisplayDurationSeconds } from '@/utils/format'
 import DetailSectionTitle from './DetailSectionTitle'
 
-interface MediaInfoSectionProps {
-  media: Media
-  playInfo: MediaPlayInfo | null
-  persons: MediaPerson[]
-}
-
-function formatRuntime(minutes: number): string {
-  if (!minutes || minutes <= 0) return ''
-  const hours = Math.floor(minutes / 60)
-  const mins = minutes % 60
-  if (hours === 0) return `${mins}min`
-  if (mins === 0) return `${hours}h`
-  return `${hours}h ${mins}min`
-}
-
-function DetailItem({ label, children, wide = false }: { label: ReactNode; children: ReactNode; wide?: boolean }) {
+function DetailItem({ label, children }: { label: string; children: ReactNode }) {
+  const cleanLabel = label.replace(/[:：]\s*$/, '')
   return (
-    <div className={clsx('min-w-0 py-2.5', wide && 'sm:col-span-2')}>
-      <div className="text-[11px] font-medium uppercase tracking-[0.07em] text-[var(--nv-text-tertiary)]">{label}</div>
-      <div className="mt-1 min-w-0 text-[13px] leading-5 text-[var(--nv-text-secondary)]">{children}</div>
+    <div className="inline-flex min-w-0 items-baseline gap-1.5 text-[13px]">
+      <span className="shrink-0 text-[var(--nv-text-tertiary)]">{cleanLabel}</span>
+      <span className="min-w-0 truncate text-[var(--nv-text-primary)]">{children}</span>
     </div>
   )
 }
@@ -64,15 +51,82 @@ function SourceLink({ href, children }: { href: string; children: ReactNode }) {
   )
 }
 
-export default function MediaInfoSection({ media, playInfo: _playInfo, persons }: MediaInfoSectionProps) {
+/**
+ * 影片简介补充段。简介全文只在 Hero 出现一次，这里只留 Hero 没有的补充文字
+ * （标语/梗概/原文剧情）；无补充且 Hero 已有简介时，本段不渲染。
+ */
+export function MediaSynopsisSection({ media }: { media: Media }) {
   const { t } = useTranslation()
-  const [plotExpanded, setPlotExpanded] = useState(false)
   const [origPlotExpanded, setOrigPlotExpanded] = useState(false)
-  const isLongPlot = (media.overview?.length || 0) > 200
   const isLongOrigPlot = (media.original_plot?.length || 0) > 120
+  // 标语已在 Hero 副标题展示、梗概常与简介重复，这里只算真正有增量的内容；全为空白/重复时整段不渲染。
+  const outlineExtra = media.outline?.trim() && media.outline.trim() !== media.overview?.trim() ? media.outline.trim() : ''
+  const originalPlot = media.original_plot?.trim() || ''
+  const hasIntroExtras = !!(outlineExtra || originalPlot)
+
+  if (!hasIntroExtras) {
+    if (media.overview) return null
+    return (
+      <section id="synopsis" className="nv-detail-content-section">
+        <EmptyState
+          className="nv-detail-tab-empty-state"
+          icon={<FileText size={23} aria-hidden="true" />}
+          title="暂无简介"
+          description="当前媒体暂未提供剧情简介或相关文字信息。"
+        />
+      </section>
+    )
+  }
+
+  return (
+    <section id="synopsis" className="nv-detail-content-section">
+      <section className="nv-media-info-intro py-5 sm:py-6">
+        <div className="mb-4">
+          <DetailSectionTitle icon={<FileText size={17} />}>影片简介</DetailSectionTitle>
+          {media.orig_title && media.orig_title !== media.title && (
+            <p className="mt-1 text-xs italic text-[var(--nv-text-tertiary)]">{media.orig_title}</p>
+          )}
+        </div>
+
+        <div className="max-w-4xl space-y-4">
+
+          {outlineExtra && (
+            <div>
+              <SectionLabel>{t('mediaInfo.outline')}</SectionLabel>
+              <p className="text-sm leading-7 text-[var(--nv-text-secondary)]">{outlineExtra}</p>
+            </div>
+          )}
+
+          {originalPlot && (
+            <div className="border-t border-[var(--nv-border-subtle)] pt-4">
+              <SectionLabel>{t('mediaInfo.originalPlot')}</SectionLabel>
+              <p className={clsx('text-sm italic leading-7 text-[var(--nv-text-tertiary)]', !origPlotExpanded && isLongOrigPlot && 'line-clamp-2')}>
+                {media.original_plot}
+              </p>
+              {isLongOrigPlot && (
+                <Button type="button" variant="ghost" size="sm" className="mt-1.5" onClick={() => setOrigPlotExpanded((value) => !value)}>
+                  {origPlotExpanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+                  {origPlotExpanded ? t('mediaInfo.collapse') : t('mediaInfo.expandAll')}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+    </section>
+  )
+}
+
+/**
+ * 影片详情段：分类 chips 与紧凑定义列表。类型（genres）已移到 Hero 元信息行；
+ * 演员卡片只在演职人员段出现一次，这里不再重复演员 rail。
+ */
+export function MediaDetailsSection({ media, persons }: { media: Media; persons: MediaPerson[] }) {
+  const { t } = useTranslation()
+  // 展示用片长与 Hero 共用同一值：文件实际时长优先，缺失时用刮削片长换算。
+  const displaySeconds = getDisplayDurationSeconds(media.duration, media.runtime)
 
   const directors = persons.filter((person) => person.role === 'director')
-  const actors = persons.filter((person) => person.role === 'actor')
 
   const extractedNum = (() => {
     if (media.num) return media.num
@@ -85,133 +139,54 @@ export default function MediaInfoSection({ media, playInfo: _playInfo, persons }
 
   const hasMetaTable = !!(
     extractedNum || media.maker || media.publisher || media.label || media.studio || media.release_date ||
-    media.premiered || media.mpaa || media.country || media.language || media.runtime || media.website ||
-    directors.length > 0 || actors.length > 0
+    media.premiered || media.mpaa || media.country || media.language || displaySeconds > 0 || media.website ||
+    directors.length > 0
   )
+  const hasClassifications = (tagList.length > 0 && tagList.join(',') !== genreList.join(','))
 
-  const hasIntro = !!(media.tagline || media.outline || media.overview || media.original_plot)
-  const hasClassifications = genreList.length > 0 || (tagList.length > 0 && tagList.join(',') !== genreList.join(','))
+  if (!(extractedNum || media.mpaa) && !hasClassifications && !hasMetaTable) return null
 
   return (
-    <div className="nv-media-info divide-y divide-[var(--nv-border-subtle)] border-y border-[var(--nv-border-subtle)]">
-      {(extractedNum || media.mpaa) && (
-        <div className="nv-media-info-badges flex flex-wrap items-center gap-1.5 py-3" aria-label="媒体标识">
-          {extractedNum && <Tag>{extractedNum}</Tag>}
-          {media.mpaa && <Tag>{media.mpaa}</Tag>}
-        </div>
-      )}
-
-      {hasIntro ? (
-        <section className="nv-media-info-intro py-5 sm:py-6">
-          <div className="mb-4">
-            <DetailSectionTitle icon={<FileText size={17} />}>影片简介</DetailSectionTitle>
-            {media.orig_title && media.orig_title !== media.title && (
-              <p className="mt-1 text-xs italic text-[var(--nv-text-tertiary)]">{media.orig_title}</p>
-            )}
+    <section id="details" className="nv-detail-content-section">
+      <div className="nv-media-info divide-y divide-[var(--nv-border-subtle)] border-y border-[var(--nv-border-subtle)]">
+        {(extractedNum || media.mpaa) && (
+          <div className="nv-media-info-badges flex flex-wrap items-center gap-1.5 py-3" aria-label="媒体标识">
+            {extractedNum && <Tag>{extractedNum}</Tag>}
+            {media.mpaa && <Tag>{media.mpaa}</Tag>}
           </div>
+        )}
 
-          <div className="max-w-4xl space-y-4">
-            {media.tagline && (
-              <blockquote className="border-l border-[var(--nv-border-default)] pl-3 text-sm italic leading-6 text-[var(--nv-text-secondary)]">
-                “{media.tagline}”
-              </blockquote>
-            )}
-
-            {media.outline && media.outline !== media.overview && (
+        {hasClassifications && (
+          <section className="nv-media-info-classifications grid gap-5 py-5 sm:py-6">
+            {tagList.length > 0 && tagList.join(',') !== genreList.join(',') && (
               <div>
-                <SectionLabel>{t('mediaInfo.outline')}</SectionLabel>
-                <p className="text-sm leading-7 text-[var(--nv-text-secondary)]">{media.outline}</p>
+                <DetailSectionTitle as="h3" icon={<Tags size={17} />} className="mb-2">
+                  {t('mediaInfo.tags').replace(/[:：]\s*$/, '')}
+                </DetailSectionTitle>
+                <div className="flex flex-wrap gap-1.5">
+                  {tagList.map((tag) => (
+                    <MetadataLink key={`t-${tag}`} to={`/search?q=${encodeURIComponent(tag)}`}>#{tag}</MetadataLink>
+                  ))}
+                </div>
               </div>
             )}
+          </section>
+        )}
 
-            {media.overview && (
-              <div>
-                {media.outline && media.outline !== media.overview && <SectionLabel>{t('mediaInfo.plot')}</SectionLabel>}
-                <p className={clsx('text-sm leading-7 text-[var(--nv-text-secondary)]', !plotExpanded && isLongPlot && 'line-clamp-3')}>
-                  {media.overview}
-                </p>
-                {isLongPlot && (
-                  <Button type="button" variant="ghost" size="sm" className="mt-1.5" onClick={() => setPlotExpanded((value) => !value)}>
-                    {plotExpanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-                    {plotExpanded ? t('mediaInfo.collapse') : t('mediaInfo.expandAll')}
-                  </Button>
-                )}
-              </div>
-            )}
-
-            {media.original_plot && (
-              <div className="border-t border-[var(--nv-border-subtle)] pt-4">
-                <SectionLabel>{t('mediaInfo.originalPlot')}</SectionLabel>
-                <p className={clsx('text-sm italic leading-7 text-[var(--nv-text-tertiary)]', !origPlotExpanded && isLongOrigPlot && 'line-clamp-2')}>
-                  {media.original_plot}
-                </p>
-                {isLongOrigPlot && (
-                  <Button type="button" variant="ghost" size="sm" className="mt-1.5" onClick={() => setOrigPlotExpanded((value) => !value)}>
-                    {origPlotExpanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-                    {origPlotExpanded ? t('mediaInfo.collapse') : t('mediaInfo.expandAll')}
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
-      ) : (
-        <EmptyState
-          className="nv-detail-tab-empty-state"
-          icon={<FileText size={23} aria-hidden="true" />}
-          title="暂无简介"
-          description="当前媒体暂未提供剧情简介或相关文字信息。"
-        />
-      )}
-
-      {hasClassifications && (
-        <section className="nv-media-info-classifications grid gap-5 py-5 sm:grid-cols-2 sm:py-6">
-          {genreList.length > 0 && (
-            <div>
-              <DetailSectionTitle as="h3" icon={<Shapes size={17} />} className="mb-2">
-                {t('mediaInfo.genres').replace(/[:：]\s*$/, '')}
-              </DetailSectionTitle>
-              <div className="flex flex-wrap gap-1.5">
-                {genreList.map((genre) => (
-                  <MetadataLink key={`g-${genre}`} to={`/search?q=${encodeURIComponent(genre)}`}>{genre}</MetadataLink>
-                ))}
-              </div>
+        {hasMetaTable && (
+          <section className="nv-media-info-metadata py-4">
+            <div className="mb-2.5 flex items-center justify-between gap-3">
+              <DetailSectionTitle icon={<Info size={17} />}>影片详情</DetailSectionTitle>
             </div>
-          )}
 
-          {tagList.length > 0 && tagList.join(',') !== genreList.join(',') && (
-            <div>
-              <DetailSectionTitle as="h3" icon={<Tags size={17} />} className="mb-2">
-                {t('mediaInfo.tags').replace(/[:：]\s*$/, '')}
-              </DetailSectionTitle>
-              <div className="flex flex-wrap gap-1.5">
-                {tagList.map((tag) => (
-                  <MetadataLink key={`t-${tag}`} to={`/search?q=${encodeURIComponent(tag)}`}>#{tag}</MetadataLink>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {hasMetaTable && (
-        <section className="nv-media-info-metadata py-5 sm:py-6">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <DetailSectionTitle icon={<Info size={17} />}>影片详情</DetailSectionTitle>
-            <span className="text-[10px] uppercase tracking-[0.1em] text-[var(--nv-text-tertiary)]">Metadata</span>
-          </div>
-
-          <div className="nv-media-info-grid grid divide-y divide-[var(--nv-border-subtle)] text-sm sm:grid-cols-2 sm:divide-y-0">
-            <div className="nv-media-info-column divide-y divide-[var(--nv-border-subtle)] sm:pr-8">
+            {/* 单行流式展示，紧凑排列不占垂直高度 */}
+            <div className="nv-media-info-grid flex flex-wrap items-center gap-x-6 gap-y-2">
               {extractedNum && <DetailItem label={t('mediaInfo.num')}><span className="font-mono tracking-wide">{extractedNum}</span></DetailItem>}
               {directors.length > 0 && <DetailItem label={t('mediaInfo.director')}>{directors.map((director) => director.person?.name || '').filter(Boolean).join(' / ')}</DetailItem>}
-              {media.runtime > 0 && <DetailItem label={t('mediaInfo.runtime')}>{formatRuntime(media.runtime)} <span className="text-xs text-[var(--nv-text-tertiary)]">({t('mediaInfo.runtimeMinutes', { minutes: media.runtime })})</span></DetailItem>}
+              {displaySeconds > 0 && <DetailItem label={t('mediaInfo.runtime')}>{formatDuration(displaySeconds)}</DetailItem>}
               {(media.release_date || media.premiered) && <DetailItem label={t('mediaInfo.releaseDate')}>{media.release_date || media.premiered}</DetailItem>}
               {media.mpaa && <DetailItem label={t('mediaInfo.mpaa')}>{media.mpaa}</DetailItem>}
               {media.country && <DetailItem label={t('mediaInfo.country')}>{media.country}{media.country_code && <span className="ml-1 text-xs text-[var(--nv-text-tertiary)]">({media.country_code})</span>}</DetailItem>}
-            </div>
-
-            <div className="nv-media-info-column divide-y divide-[var(--nv-border-subtle)] sm:border-l sm:border-[var(--nv-border-subtle)] sm:pl-8">
               {media.language && <DetailItem label={t('mediaInfo.language')}>{media.language}</DetailItem>}
               {media.studio && <DetailItem label={t('mediaInfo.studio')}>{media.studio}</DetailItem>}
               {media.maker && media.maker !== media.studio && <DetailItem label={t('mediaInfo.maker')}>{media.maker}</DetailItem>}
@@ -224,34 +199,18 @@ export default function MediaInfoSection({ media, playInfo: _playInfo, persons }
                   </a>
                 </DetailItem>
               )}
-            </div>
 
-            {actors.length > 0 && (
-              <div className="border-t border-[var(--nv-border-subtle)] sm:col-span-2">
-                <DetailItem label={t('mediaInfo.actors')} wide>
-                  <span className="line-clamp-2">
-                    {actors.slice(0, 8).map((actor) => {
-                      const name = actor.person?.name || ''
-                      return actor.character ? `${name}${t('mediaInfo.asCharacter', { character: actor.character })}` : name
-                    }).filter(Boolean).join(' / ')}
-                  </span>
-                </DetailItem>
-              </div>
-            )}
-
-            {(media.tmdb_id > 0 || media.douban_id || media.bangumi_id > 0) && (
-              <div className="border-t border-[var(--nv-border-subtle)] py-3 sm:col-span-2">
-                <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.07em] text-[var(--nv-text-tertiary)]">{t('mediaInfo.dataSource')}</div>
-                <div className="flex flex-wrap gap-1.5">
+              {(media.tmdb_id > 0 || media.douban_id || media.bangumi_id > 0) && (
+                <div className="inline-flex flex-wrap items-center gap-1.5">
                   {media.tmdb_id > 0 && <SourceLink href={`https://www.themoviedb.org/${media.media_type === 'episode' ? 'tv' : 'movie'}/${media.tmdb_id}`}>TMDb #{media.tmdb_id}</SourceLink>}
                   {media.douban_id && <SourceLink href={`https://movie.douban.com/subject/${media.douban_id}/`}>豆瓣 #{media.douban_id}</SourceLink>}
                   {media.bangumi_id > 0 && <SourceLink href={`https://bgm.tv/subject/${media.bangumi_id}`}>Bangumi #{media.bangumi_id}</SourceLink>}
                 </div>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-    </div>
+              )}
+            </div>
+          </section>
+        )}
+      </div>
+    </section>
   )
 }

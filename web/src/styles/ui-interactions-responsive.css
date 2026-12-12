@@ -1,0 +1,326 @@
+/* Nowen Video · scoped micro-interactions and responsive corrections.
+ * Imported last so viewport fixes aren't undone by theme and page styles.
+ * Keep all animations short, compositor-friendly and optional.
+ */
+
+.nv-app-body,
+.nv-main-scroll,
+.nv-page-container {
+  min-width: 0;
+}
+
+.nv-main-scroll {
+  overflow-x: hidden;
+}
+
+.nv-auth-scroll {
+  display: grid;
+  height: 100%;
+  justify-items: center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding:
+    max(clamp(16px, 6dvh, 40px), env(safe-area-inset-top, 0px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(clamp(16px, 6dvh, 40px), env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
+}
+
+.nv-auth-content {
+  align-self: safe center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.nv-page-loader {
+  min-width: 0;
+}
+
+.nv-page-loader-indicator {
+  animation: nv-fade-in var(--nv-motion-normal) var(--nv-ease-standard) var(--nv-motion-fast) both;
+}
+
+@keyframes nv-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.nv-modal-backdrop {
+  animation: nv-fade-in var(--nv-motion-fast) var(--nv-ease-standard);
+}
+
+.nv-modal-sheet {
+  animation: nv-sheet-enter 280ms var(--nowen-ease-playful);
+}
+
+@keyframes nv-sheet-enter {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.95); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes nv-mobile-sheet-enter {
+  from { opacity: 0.7; transform: translate3d(0, 36px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* State changes should be perceptible without making every card move on touch. */
+.nv-button:not(:disabled),
+.nv-home-library-tile,
+.nv-data-row,
+.nv-filter-chip,
+.nv-media-card-poster,
+.nv-history-card {
+  transition-duration: var(--nv-motion-normal);
+  transition-timing-function: var(--nv-ease-standard);
+}
+
+.nv-button[aria-busy="true"]:not([aria-disabled="true"]) {
+  position: relative;
+  cursor: progress;
+  opacity: .8;
+}
+
+.nv-button[aria-busy="true"]:not(:has(.animate-spin))::after {
+  position: absolute;
+  inset: auto 4px 1px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  content: "";
+  opacity: .6;
+  animation: nv-button-progress 1s var(--nv-ease-standard) infinite alternate;
+}
+
+@keyframes nv-button-progress {
+  from { transform: scaleX(.22); }
+  to { transform: scaleX(1); }
+}
+
+.nv-button:not(:disabled, [aria-disabled="true"]):active {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
+}
+
+.nv-button[data-variant="primary"]:not(:disabled, [aria-disabled="true"]):active {
+  background: var(--nv-action-primary-active);
+}
+
+.nv-media-card-poster:has(:focus-visible) {
+  outline: 2px solid var(--nv-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nv-button:not(:disabled, [aria-disabled="true"]):active {
+    transform: translateY(0) scale(0.97);
+  }
+
+  .nv-home-library-tile:hover,
+  .nv-home-library-tile:focus-within {
+    border-color: var(--nv-border-hover);
+  }
+
+  .nv-media-card:hover .nv-media-card-poster,
+  .nv-media-card:focus-within .nv-media-card-poster {
+    transform: translate3d(0, -6px, 0) scale(1.015);
+  }
+
+  .nv-history-card:hover,
+  .nv-history-card:focus-within {
+    border-color: var(--nv-border-hover);
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .nv-media-card-overlay {
+    background: none;
+  }
+
+  .nv-media-card-play,
+  .nv-media-card:hover .nv-media-card-play {
+    min-width: 44px !important;
+    min-height: 44px !important;
+    opacity: 1;
+    transform: none;
+  }
+
+  .nv-modal-header .nv-button[data-icon-only="true"],
+  .nv-modal-footer .nv-button,
+  .nv-auth-scroll :is(.nv-button, .nv-input) {
+    min-height: 44px;
+  }
+
+  .nv-modal-header .nv-button[data-icon-only="true"] {
+    min-width: 44px;
+  }
+
+  .nv-modal-sheet :is(.nv-input, .nv-select, .nv-textarea),
+  .nv-auth-scroll .nv-input {
+    font-size: 16px;
+  }
+
+  .nv-modal-sheet :is(.nv-input, .nv-select:not([multiple])),
+  .nv-auth-scroll .nv-input {
+    height: 44px;
+  }
+}
+
+@media (max-width: 47.999rem) {
+  :root {
+    --nv-page-gutter: clamp(12px, 3.5vw, 16px);
+    --nv-section-gap: 20px;
+  }
+
+  .nv-main-scroll {
+    --nv-toolbar-height: 58px;
+  }
+
+  html[data-large-text='true'] .nv-main-scroll {
+    --nv-toolbar-height: 66px;
+  }
+
+  .nv-minimal-toolbar {
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 8px;
+    min-height: var(--nv-toolbar-height);
+  }
+
+  .nv-minimal-toolbar-side {
+    display: flex;
+    justify-content: center;
+  }
+
+  .nv-toolbar-search {
+    min-width: 0;
+    max-width: 100%;
+    height: 40px;
+  }
+
+  /* NOWEN Mobile Bottom Sheet Modals */
+  .nv-modal-backdrop {
+    padding: max(24px, env(safe-area-inset-top, 0px)) 0 0;
+    align-items: flex-end;
+  }
+
+  .nv-modal-sheet {
+    border-radius: 24px 24px 0 0;
+    border-bottom: 0;
+    max-height: min(90dvh, 100%);
+    animation: nv-mobile-sheet-enter 300ms var(--nowen-ease-playful);
+  }
+
+  .nv-modal-sheet::before {
+    content: '';
+    display: block;
+    width: 38px;
+    height: 4px;
+    margin: 10px auto 2px;
+    border-radius: 9999px;
+    background: var(--color-border);
+    flex: 0 0 auto;
+  }
+
+  .nv-modal-footer {
+    padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .nv-main-scroll:has(> .nv-minimal-toolbar) {
+    scroll-padding-block-start: var(--nv-toolbar-height);
+  }
+
+  .nv-media-grid,
+  .nv-personal-media-grid {
+    min-width: 0;
+  }
+
+  .nv-media-grid > *,
+  .nv-personal-media-grid > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .nv-pagination-pages {
+    width: 100%;
+    min-width: 0;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .nv-pagination-options {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .nv-page-container :is(.nv-detail-section-tabs, .nv-series-detail-tabs) {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .nv-page-container :is(.nv-detail-section-tabs, .nv-series-detail-tabs)::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions,
+  .nv-series-detail-page .nv-media-hero-actions {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .nv-media-detail-page .nv-detail-hero .nv-media-hero-actions > *,
+  .nv-series-detail-page .nv-media-hero-actions > * {
+    max-width: 100%;
+  }
+
+  .nv-modal-header,
+  .nv-modal-body,
+  .nv-modal-footer {
+    min-width: 0;
+    padding-inline: clamp(12px, 3.5vw, 18px);
+  }
+
+  .nv-modal-footer > * {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 23.999rem) {
+  .nv-media-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 10px;
+  }
+
+  .nv-home-content-flow .nv-section-header {
+    gap: 8px;
+  }
+
+  .nv-pagination-options {
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-page-loader-indicator,
+  .nv-modal-backdrop,
+  .nv-modal-sheet,
+  .nv-button[aria-busy="true"]::after {
+    animation: none !important;
+  }
+
+  .nv-button,
+  .nv-media-card-poster,
+  .nv-media-card-play {
+    transform: none !important;
+  }
+
+  .nv-button,
+  .nv-home-library-tile,
+  .nv-data-row,
+  .nv-filter-chip,
+  .nv-media-card-poster,
+  .nv-history-card {
+    transition: none !important;
+  }
+}

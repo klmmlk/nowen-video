@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -35,8 +36,10 @@ func NewAuthService(userRepo *repository.UserRepo, inviteRepo *repository.Invite
 
 // LoginRequest 登录请求
 type LoginRequest struct {
-	Username string `json:"username" binding:"required"`
-	Password string `json:"password" binding:"required"`
+	CompatibilityClient bool   `json:"-"`
+	DeviceName          string `json:"device_name" binding:"max=80"`
+	Username            string `json:"username" binding:"required"`
+	Password            string `json:"password" binding:"required"`
 }
 
 // RegisterRequest 注册请求
@@ -87,12 +90,15 @@ func (s *AuthService) Login(req *LoginRequest, ip, ua string) (*TokenResponse, e
 		s.recordLogin(user.ID, user.Username, ip, ua, "user_disabled", false)
 		return nil, ErrUserDisabled
 	}
+	if req.CompatibilityClient && user.ChildMode {
+		return nil, ErrForbidden
+	}
 
 	// 更新最后登录信息
 	_ = s.userRepo.UpdateLastLogin(user.ID, ip)
 	s.recordLogin(user.ID, user.Username, ip, ua, "", true)
 
-	resp, err := s.generateToken(user)
+	resp, err := s.newDeviceToken(user, deviceDisplayName(req.DeviceName, ua))
 	if err != nil {
 		return nil, err
 	}
@@ -132,18 +138,18 @@ func (s *AuthService) GetInitStatus() (*InitStatus, error) {
 // Register 用户注册
 func (s *AuthService) Register(req *RegisterRequest, ip, ua string) (*TokenResponse, error) {
 	// 检查是否为第一个用户（第一个用户始终允许注册为管理员）
-	count, _ := s.userRepo.Count()
+	count, countErr := s.userRepo.Count()
+	if countErr != nil {
+		return nil, countErr
+	}
 	isFirstUser := count == 0
 
 	var consumedInvite *model.InviteCode
 
 	// 非第一个用户时，检查注册限制
 	if !isFirstUser {
-		if !s.cfg.Registration.Enabled {
-			return nil, ErrRegistrationDisabled
-		}
 		// 检查邀请码：优先使用数据库中的一码一用表，其次再回退到配置中的全局邀请码
-		needInvite := s.cfg.Registration.InviteCode != ""
+		needInvite := req.InviteCode != "" || s.cfg.Registration.InviteCode != ""
 		var dbCodes []model.InviteCode
 		if s.inviteRepo != nil {
 			dbCodes, _ = s.inviteRepo.List()
@@ -181,6 +187,11 @@ func (s *AuthService) Register(req *RegisterRequest, ip, ua string) (*TokenRespo
 		}
 	}
 
+	// Explicit administrator invitations work without opening public registration.
+	if !isFirstUser && !s.cfg.Registration.Enabled && consumedInvite == nil {
+		return nil, ErrRegistrationDisabled
+	}
+
 	// 检查用户名是否已存在
 	if _, err := s.userRepo.FindByUsername(req.Username); err == nil {
 		return nil, ErrUserExists
@@ -203,13 +214,16 @@ func (s *AuthService) Register(req *RegisterRequest, ip, ua string) (*TokenRespo
 		Role:     role,
 	}
 
-	if err := s.userRepo.Create(user); err != nil {
-		return nil, err
+	if consumedInvite != nil {
+		err = s.userRepo.CreateWithInvite(user, consumedInvite.ID)
+		if errors.Is(err, repository.ErrInviteUnavailable) {
+			return nil, ErrInvalidInviteCode
+		}
+	} else {
+		err = s.userRepo.Create(user)
 	}
-
-	// 邀请码消费
-	if consumedInvite != nil && s.inviteRepo != nil {
-		_ = s.inviteRepo.IncrUsed(consumedInvite.ID)
+	if err != nil {
+		return nil, err
 	}
 
 	// 首次登录即设置 IP
@@ -217,11 +231,11 @@ func (s *AuthService) Register(req *RegisterRequest, ip, ua string) (*TokenRespo
 	s.recordLogin(user.ID, user.Username, ip, ua, "", true)
 
 	s.logger.Infof("新用户注册: %s (角色: %s)", user.Username, user.Role)
-	return s.generateToken(user)
+	return s.newDeviceToken(user, deviceDisplayName("", ua))
 }
 
 // RefreshToken 刷新令牌
-func (s *AuthService) RefreshToken(userID string) (*TokenResponse, error) {
+func (s *AuthService) RefreshToken(userID string, sessionIDs ...string) (*TokenResponse, error) {
 	user, err := s.userRepo.FindByID(userID)
 	if err != nil {
 		return nil, ErrUserNotFound
@@ -229,7 +243,14 @@ func (s *AuthService) RefreshToken(userID string) (*TokenResponse, error) {
 	if user.Disabled {
 		return nil, ErrUserDisabled
 	}
-	return s.generateToken(user)
+	if len(sessionIDs) > 0 && sessionIDs[0] != "" {
+		session, err := s.activeDeviceSession(userID, sessionIDs[0])
+		if err != nil {
+			return nil, err
+		}
+		return s.generateDeviceToken(user, session.ID, session.ExpiresAt)
+	}
+	return s.newDeviceToken(user, "重新登录的设备")
 }
 
 // ValidateTokenVersion 供 JWT 中间件使用：返回用户当前令牌版本号和禁用状态
@@ -238,14 +259,20 @@ func (s *AuthService) ValidateTokenVersion(userID string) (int, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	return user.TokenVersion, user.Disabled, nil
+	return user.TokenVersion, user.Disabled || (user.ChildMode && user.Role == "admin"), nil
 }
 
-// generateToken 生成JWT令牌
-func (s *AuthService) generateToken(user *model.User) (*TokenResponse, error) {
-	expiresAt := time.Now().Add(7 * 24 * time.Hour) // 7天过期
+func (s *AuthService) generateDeviceToken(user *model.User, sessionID string, sessionExpiry ...time.Time) (*TokenResponse, error) {
+	if sessionID == "" {
+		return nil, ErrDeviceUnavailable
+	}
+	expiresAt := time.Now().Add(7 * 24 * time.Hour)
+	if len(sessionExpiry) > 0 && sessionExpiry[0].Before(expiresAt) {
+		expiresAt = sessionExpiry[0]
+	} // 7天过期
 
 	claims := &middleware.Claims{
+		SessionID:    sessionID,
 		UserID:       user.ID,
 		Username:     user.Username,
 		Role:         user.Role,

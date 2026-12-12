@@ -1,3 +1,4 @@
+import DetailStatusStrip from '@/components/media/DetailStatusStrip'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { adminApi, mediaApi, playlistApi, recommendApi, streamApi, userApi } from '@/api'
@@ -18,33 +19,26 @@ import type {
 import {
   CastGrid,
   CollectionCarousel,
-  DetailSectionTitle,
   HeroSection,
-  MediaDetailSidebar,
   MediaDetailTechOverview,
-  MediaInfoSection,
   MediaTechSpecs,
   RecommendationCarousel,
   TrailerModal,
 } from '@/components/media'
 import MediaHighlightsPanel from '@/components/media/MediaHighlightsPanel'
 import MetadataMatchModal, { type MetadataMatchSource } from '@/components/media/MetadataMatchModal'
-import CommentSection from '@/components/CommentSection'
+import ScrapeModeDialog, { type ScrapeMode } from '@/components/media/ScrapeModeDialog'
 import EditMetadataModal from '@/components/EditMetadataModal'
 import SubtitleManager from '@/components/SubtitleManager'
+import SubtitleSearchPanel from '@/components/SubtitleSearchPanel'
 import ConfirmDialog from '@/components/design-system/ConfirmDialog'
-import { Button, EmptyState } from '@/components/design-system'
-import { DetailTabs } from '@/ui'
+import { Button, Modal, ModalBody, ModalHeader } from '@/components/design-system'
 import { bumpPosterVersion } from '@/stores/mediaRefresh'
 import { useTranslation } from '@/i18n'
 import { formatErrMsg } from '@/utils/error'
 import { parseDirectMatchId } from '@/utils/parseDirectMatchId'
 import { invalidateMediaListCaches } from '@/utils/invalidateMediaCaches'
-import { AnimatePresence, motion } from 'framer-motion'
-import { durations, easeSmooth } from '@/lib/motion'
-import { ArrowLeft, Captions, Pencil, RefreshCw } from 'lucide-react'
-
-type DetailTab = 'overview' | 'cast' | 'highlights' | 'tech' | 'subtitles' | 'related'
+import { ArrowLeft } from 'lucide-react'
 
 export default function MediaDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -78,8 +72,10 @@ export default function MediaDetailPage() {
   const [showEditModal, setShowEditModal] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [showUnmatchConfirm, setShowUnmatchConfirm] = useState(false)
+  const [showScrapeModeDialog, setShowScrapeModeDialog] = useState(false)
   const [showSubtitleManager, setShowSubtitleManager] = useState(false)
-  const [activeTab, setActiveTab] = useState<DetailTab>('overview')
+  const [showSubtitleSearch, setShowSubtitleSearch] = useState(false)
+  const [showTech, setShowTech] = useState(false)
   const [matchQuery, setMatchQuery] = useState('')
   const [matchResults, setMatchResults] = useState<any[]>([])
   const [matchSearching, setMatchSearching] = useState(false)
@@ -97,6 +93,7 @@ export default function MediaDetailPage() {
     language: string
     tagline: string
     studio: string
+    locked_fields: string
   }>({
     title: '',
     orig_title: '',
@@ -108,6 +105,7 @@ export default function MediaDetailPage() {
     language: '',
     tagline: '',
     studio: '',
+    locked_fields: '',
   })
 
   useEffect(() => {
@@ -116,7 +114,6 @@ export default function MediaDetailPage() {
     setLoading(true)
     setPersons([])
     setWatchProgress(null)
-    setActiveTab('overview')
 
     Promise.all([
       mediaApi.detail(id),
@@ -354,15 +351,21 @@ export default function MediaDetailPage() {
     }
   }
 
-  const handleRefreshMetadata = async () => {
+  const handleRefreshMetadata = () => {
+    if (!id) return
+    setShowScrapeModeDialog(true)
+  }
+
+  const handleScrapeWithMode = async (mode: ScrapeMode) => {
     if (!id) return
     setScraping(true)
     try {
-      await mediaApi.scrape(id)
+      await mediaApi.scrape(id, mode)
       const response = await mediaApi.detail(id)
       setMedia(response.data.data)
       setPosterVersion(Date.now())
       invalidateMediaListCaches()
+      setShowScrapeModeDialog(false)
       toast.success(t('mediaDetail.refreshSuccess'))
     } catch (error) {
       toast.error(formatErrMsg(error, t('mediaDetail.refreshFailed')))
@@ -384,6 +387,7 @@ export default function MediaDetailPage() {
       language: media.language || '',
       tagline: media.tagline || '',
       studio: media.studio || '',
+      locked_fields: media.locked_fields || '',
     })
     setShowEditModal(true)
   }
@@ -417,30 +421,14 @@ export default function MediaDetailPage() {
 
   if (loading || !media) {
     return (
-      <AnimatePresence mode="wait">
-        <motion.div
-          key="skeleton"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: durations.fast }}
-          className="nv-detail-loading space-y-5"
-        >
-          <div className="skeleton h-12 rounded-[var(--nv-radius-control)]" />
-          <div className="skeleton h-[400px] rounded-[var(--nv-radius-hero)]" />
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-            <div className="space-y-4">
-              <div className="skeleton h-14 rounded-[var(--nv-radius-card)]" />
-              <div className="skeleton h-64 rounded-[var(--nv-radius-card)]" />
-              <div className="skeleton h-40 rounded-[var(--nv-radius-card)]" />
-            </div>
-            <div className="space-y-4">
-              <div className="skeleton h-52 rounded-[var(--nv-radius-card)]" />
-              <div className="skeleton h-48 rounded-[var(--nv-radius-card)]" />
-            </div>
-          </div>
-        </motion.div>
-      </AnimatePresence>
+      <div className="nv-media-detail-page nv-detail-loading" role="status" aria-label="影片详情加载中">
+        <div className="skeleton nv-detail-toolbar-skeleton" aria-hidden="true" />
+        <div className="skeleton nv-detail-hero-skeleton" aria-hidden="true" />
+        <div className="nv-detail-content-shell space-y-4 px-[var(--nv-page-gutter)]" aria-hidden="true">
+          <div className="skeleton h-44 rounded-[var(--nv-radius-card)]" />
+          <div className="skeleton h-24 rounded-[var(--nv-radius-card)]" />
+        </div>
+      </div>
     )
   }
 
@@ -463,12 +451,7 @@ export default function MediaDetailPage() {
   const hasSubtitleData = embeddedSubtitleCount + externalSubtitleCount > 0
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: durations.page, ease: easeSmooth as unknown as [number, number, number, number] }}
-      className="nv-media-detail-page relative -mx-4 -mt-6 sm:-mx-6 lg:-mx-8"
-    >
+    <div className="nv-media-detail-page nv-detail-content-ready relative">
       <div className="nv-detail-local-toolbar">
         <Button
           type="button"
@@ -486,26 +469,15 @@ export default function MediaDetailPage() {
           <ArrowLeft size={17} aria-hidden="true" />
         </Button>
 
-        <div className="nv-detail-breadcrumb" title={`影视库 / ${breadcrumbLabel}`}>
-          <span>影视库</span>
+        <div className="nv-detail-breadcrumb" title={`找片 / ${breadcrumbLabel}`}>
+          <span>找片</span>
           <span aria-hidden="true">/</span>
           <strong>{breadcrumbLabel}</strong>
         </div>
 
         <div className="nv-detail-toolbar-spacer" />
 
-        {isAdmin && (
-          <div className="nv-detail-admin-actions">
-            <Button type="button" variant="ghost" size="sm" onClick={handleEditMetadata}>
-              <Pencil size={14} aria-hidden="true" />
-              编辑元数据
-            </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={handleRefreshMetadata} disabled={scraping}>
-              <RefreshCw size={14} className={scraping ? 'animate-spin' : undefined} aria-hidden="true" />
-              {scraping ? '重新刮削中' : '重新刮削'}
-            </Button>
-          </div>
-        )}
+
       </div>
 
       <HeroSection
@@ -516,6 +488,10 @@ export default function MediaDetailPage() {
         playlists={playlists}
         scraping={scraping}
         isAdmin={isAdmin}
+        subtitleCount={hasSubtitleData ? embeddedSubtitleCount + externalSubtitleCount : enhancedLoading ? null : 0}
+        onSubtitleClick={import.meta.env.MODE === 'cloudflare' ? undefined : hasSubtitleData ? (isAdmin ? () => setShowSubtitleManager(true) : undefined) : () => setShowSubtitleSearch(true)}
+        techLabel={[media.resolution, media.video_codec && String(media.video_codec).toUpperCase()].filter(Boolean).join(' · ') || undefined}
+        onShowTech={() => setShowTech(true)}
         posterVersion={posterVersion}
         onFavorite={handleFavorite}
         onScrape={handleScrape}
@@ -528,74 +504,44 @@ export default function MediaDetailPage() {
         onDelete={() => setShowDeleteConfirm(true)}
       />
 
-      <div className="nv-detail-content-shell mx-auto w-full max-w-[var(--nv-content-max)] px-[var(--nv-page-gutter)] py-6">
+      <DetailStatusStrip media={media} watchProgress={watchProgress} isAdmin={isAdmin} />
+
+      <div className="nv-detail-content-shell mx-auto w-full max-w-[var(--nv-content-max)] px-[var(--nv-page-gutter)] pb-8 pt-2">
         <div className="nv-detail-body-grid">
           <main className="nv-detail-main-column min-w-0">
-            <DetailTabs
-              value={activeTab}
-              onChange={setActiveTab}
-              ariaLabel="详情页章节导航"
-              items={[
-                { value: 'overview', label: '简介', panelId: 'detail-overview', tabId: 'detail-tab-overview' },
-                { value: 'cast', label: '演职人员', panelId: 'detail-cast', tabId: 'detail-tab-cast' },
-                { value: 'highlights', label: '片段', panelId: 'detail-highlights', tabId: 'detail-tab-highlights' },
-                { value: 'tech', label: '技术规格', panelId: 'detail-tech', tabId: 'detail-tab-tech' },
-                { value: 'subtitles', label: '字幕', panelId: 'detail-subtitles', tabId: 'detail-tab-subtitles' },
-                { value: 'related', label: '相关推荐', panelId: 'detail-related', tabId: 'detail-tab-related' },
-              ]}
-            />
+            {persons.length > 0 && (
+              <section id="cast" className="nv-detail-content-section">
+                <CastGrid persons={persons} />
+              </section>
+            )}
 
-            <section id="detail-overview" className="nv-detail-content-section nv-detail-tab-panel" role="tabpanel" aria-labelledby="detail-tab-overview" hidden={activeTab !== 'overview'}>
-              <MediaInfoSection media={media} playInfo={playInfo} persons={persons} />
-              {id && <div className="nv-detail-tab-secondary-section"><CommentSection mediaId={id} /></div>}
-            </section>
-
-            <section id="detail-cast" className="nv-detail-content-section nv-detail-tab-panel" role="tabpanel" aria-labelledby="detail-tab-cast" hidden={activeTab !== 'cast'}>
-              <CastGrid persons={persons} />
-            </section>
-
-            <section id="detail-highlights" className="nv-detail-content-section nv-detail-tab-panel" role="tabpanel" aria-labelledby="detail-tab-highlights" hidden={activeTab !== 'highlights'}>
-              <MediaHighlightsPanel mediaId={media.id} isAdmin={isAdmin} />
-            </section>
-
-            <section id="detail-tech" className="nv-detail-content-section nv-detail-tab-panel" role="tabpanel" aria-labelledby="detail-tab-tech" hidden={activeTab !== 'tech'}>
-              <MediaDetailTechOverview media={media} techSpecs={techSpecs} fileInfo={fileInfo} />
-              <details className="nv-detail-tech-details">
-                <summary>查看完整技术信息</summary>
-                <div className="nv-detail-tech-details-body">
-                  <MediaTechSpecs media={media} techSpecs={techSpecs} fileInfo={fileInfo} library={libraryInfo} playbackStats={playbackStats} loading={enhancedLoading} isAdmin={isAdmin} />
-                </div>
-              </details>
-            </section>
-
-            <section id="detail-subtitles" className="nv-detail-content-section nv-detail-tab-panel" role="tabpanel" aria-labelledby="detail-tab-subtitles" hidden={activeTab !== 'subtitles'}>
-              {enhancedLoading && !hasSubtitleData ? (
-                <div className="skeleton h-[220px] rounded-[var(--nv-radius-container)]" aria-label="正在加载字幕信息" />
-              ) : hasSubtitleData ? (
-                <div className="nv-detail-subtitle-tab">
-                  <div className="nv-detail-subtitle-tab-copy">
-                    <span className="nv-detail-subtitle-tab-eyebrow">SUBTITLES</span>
-                    <DetailSectionTitle icon={<Captions size={17} />}>字幕</DetailSectionTitle>
-                    <p>已检测到 {embeddedSubtitleCount + externalSubtitleCount} 个字幕来源，可查看内嵌与外挂字幕并管理文本字幕提取。</p>
-                  </div>
-                  <Button type="button" variant="secondary" size="sm" onClick={() => setShowSubtitleManager(true)}>管理字幕</Button>
-                </div>
-              ) : (
-                <EmptyState className="nv-detail-tab-empty-state" icon={<Captions size={23} aria-hidden="true" />} title="暂无字幕" description="当前媒体暂未检测到内嵌字幕轨道或外挂字幕文件。" />
-              )}
-            </section>
-
-            <section id="detail-related" className="nv-detail-content-section nv-detail-tab-panel" role="tabpanel" aria-labelledby="detail-tab-related" hidden={activeTab !== 'related'}>
+            <section id="recommendations" className="nv-detail-content-section space-y-6">
               {media.media_type === 'movie' && id && (
-                <div className="nv-detail-tab-secondary-section nv-detail-tab-secondary-section-first"><CollectionCarousel mediaId={id} /></div>
+                <CollectionCarousel mediaId={id} />
               )}
               <RecommendationCarousel recommendations={recommendations} />
             </section>
+
+            <details className="nv-detail-tech-details mt-6">
+              <summary>更多信息与片段</summary>
+              <div className="nv-detail-tech-details-body space-y-6">
+                <MediaHighlightsPanel mediaId={media.id} isAdmin={isAdmin} />
+              </div>
+            </details>
           </main>
 
-          <MediaDetailSidebar media={media} playInfo={playInfo} techSpecs={techSpecs} fileInfo={fileInfo} playbackStats={playbackStats} isAdmin={isAdmin} onManageSubtitles={() => setShowSubtitleManager(true)} />
         </div>
       </div>
+
+      <Modal open={showTech} onClose={() => setShowTech(false)} size="xl" ariaLabel="技术信息">
+        <ModalHeader title="技术信息" description={media.title} onClose={() => setShowTech(false)} />
+        <ModalBody>
+          <div className="nv-detail-tech-details-body space-y-6">
+            <MediaDetailTechOverview media={media} techSpecs={techSpecs} fileInfo={fileInfo} />
+            <MediaTechSpecs media={media} techSpecs={techSpecs} fileInfo={fileInfo} library={libraryInfo} playbackStats={playbackStats} loading={enhancedLoading} isAdmin={isAdmin} />
+          </div>
+        </ModalBody>
+      </Modal>
 
       {showTrailer && media.trailer_url && <TrailerModal trailerUrl={media.trailer_url} onClose={() => setShowTrailer(false)} />}
 
@@ -628,6 +574,14 @@ export default function MediaDetailPage() {
         />
       )}
 
+      {showScrapeModeDialog && (
+        <ScrapeModeDialog
+          onConfirm={(mode) => void handleScrapeWithMode(mode)}
+          onClose={() => setShowScrapeModeDialog(false)}
+          confirming={scraping}
+        />
+      )}
+
       {showEditModal && (
         <EditMetadataModal
           type="media"
@@ -647,6 +601,17 @@ export default function MediaDetailPage() {
 
       {showSubtitleManager && <SubtitleManager mediaId={id!} mediaTitle={media.title} onClose={() => setShowSubtitleManager(false)} />}
 
+      {showSubtitleSearch && id && (
+        <SubtitleSearchPanel
+          mediaId={id}
+          title={media.title}
+          year={media.year}
+          type={media.media_type}
+          onClose={() => setShowSubtitleSearch(false)}
+          onDownloaded={() => { void refreshMediaDetail(id) }}
+        />
+      )}
+
       {showDeleteConfirm && (
         <ConfirmDialog
           title={t('mediaDetail.deleteTitle')}
@@ -659,6 +624,6 @@ export default function MediaDetailPage() {
           onClose={() => setShowDeleteConfirm(false)}
         />
       )}
-    </motion.div>
+    </div>
   )
 }
