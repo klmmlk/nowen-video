@@ -169,5 +169,19 @@ func resolveS3FFmpegURL(p string) string {
 	return signedURL
 }
 
+// RemoteProbeURLResolver 返回媒体探测（ffprobe）用的远程路径解析钩子：
+// 把 webdav:// / alist:// / s3:// 解析为 HTTP 直链，并附带 HTTP 输入所需的
+// 前置参数（UA / 读写超时 / 断线重连）。解析失败返回 ok=false，调用方据此
+// 跳过探测而不是把协议字符串直接交给 ffprobe。
+func RemoteProbeURLResolver(cfg *config.Config) func(string) (string, []string, bool) {
+	return func(p string) (string, []string, bool) {
+		resolved := ResolveRemoteFFmpegURL(cfg, p)
+		if resolved == "" || resolved == p {
+			return "", nil, false
+		}
+		return resolved, BuildFFmpegInputArgs(resolved), true
+	}
+}
+
 // _ 防止 fmt 被 IDE 移除（保留未来使用）
 var _ = fmt.Sprintf

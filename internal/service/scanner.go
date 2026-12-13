@@ -3089,19 +3089,43 @@ func (s *ScannerService) probeMediaInfo(media *model.Media) {
 		return
 	}
 
-	// 远程存储路径（webdav:// / alist:// / s3://）解析为 HTTP 直链供 ffprobe 访问
-	probeTarget := ResolveRemoteFFmpegURL(s.cfg, media.FilePath)
+	// 远程存储路径（webdav:// / alist:// / s3://）解析为 HTTP 直链供 ffprobe 访问。
+	// 解析失败（远程存储未就绪/直链获取失败）时原样返回输入，此时必须跳过——
+	// ffprobe 不认识这些协议，强行探测只会失败并留下空的 codec/duration，
+	// 进而导致播放决策全面退化为转码。
+	probeTarget := media.FilePath
+	var probeArgs []string
+	if IsRemotePath(media.FilePath) {
+		resolved := ResolveRemoteFFmpegURL(s.cfg, media.FilePath)
+		if resolved == media.FilePath {
+			s.logger.Warnf("远程直链解析失败，跳过 FFprobe 探测: %s", media.FilePath)
+			return
+		}
+		probeTarget = resolved
+		// 与播放链路保持一致：注入 UA / 读写超时 / 断线重连，
+		// 网盘直链（如 115）对默认 Lavf UA 经常拒绝。
+		probeArgs = BuildFFmpegInputArgs(resolved)
+	}
 
-	cmd := exec.Command(s.cfg.App.FFprobePath,
+	args := append([]string{
 		"-v", "quiet",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
-		probeTarget,
-	)
+	}, probeArgs...)
+	args = append(args, probeTarget)
+
+	// 带超时探测，防止网络存储卡死扫描 Worker
+	probeCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, s.cfg.App.FFprobePath, args...)
 
 	output, err := cmd.Output()
 	if err != nil {
+		if probeCtx.Err() != nil {
+			s.logger.Warnf("FFprobe探测超时(20s): %s", media.FilePath)
+			return
+		}
 		s.logger.Warnf("FFprobe分析失败: %s, 错误: %v", media.FilePath, err)
 		return
 	}

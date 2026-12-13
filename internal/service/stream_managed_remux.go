@@ -101,13 +101,22 @@ func (s *StreamService) ManagedRemuxStream(mediaID string, w http.ResponseWriter
 	}
 
 	inputPath := media.FilePath
+	var inputArgs []string
 	if IsRemotePath(inputPath) {
-		inputPath = ResolveRemoteFFmpegURL(s.cfg, inputPath)
+		resolved := ResolveRemoteFFmpegURL(s.cfg, inputPath)
+		if resolved == inputPath {
+			return fmt.Errorf("远程直链解析失败，无法 Remux: %s", media.FilePath)
+		}
+		inputPath = resolved
+		// 与转码链路保持一致：注入 UA / 读写超时 / 断线重连。
+		// 网盘直链（如 115）会校验 UA，ffmpeg 默认的 Lavf/* 会被拒绝。
+		inputArgs = BuildFFmpegInputArgs(resolved)
 	} else if _, err := os.Stat(inputPath); err != nil {
 		return fmt.Errorf("媒体文件不可访问: %w", err)
 	}
 
 	args := make([]string, 0, 32)
+	args = append(args, inputArgs...)
 	if start := normalizeRemuxStart(r.URL.Query().Get("start")); start != "" {
 		args = append(args, "-ss", start)
 	}

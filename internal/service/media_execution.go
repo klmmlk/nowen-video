@@ -42,6 +42,9 @@ func NewMediaExecutionService(
 	if err != nil {
 		return nil, fmt.Errorf("initialize media execution probe: %w", err)
 	}
+	// 远程路径（alist:// 等）先解析为 HTTP 直链再探测，否则权威探测对这些
+	// scheme 结构性必败，播放会全面退化为保守转码。
+	probe.SetURLResolver(RemoteProbeURLResolver(cfg))
 	return &MediaExecutionService{
 		cfg:              cfg,
 		logger:           logger,

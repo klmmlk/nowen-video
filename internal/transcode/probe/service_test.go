@@ -1,8 +1,14 @@
 package probe
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nowen-video/nowen-video/internal/model"
 )
 
 func TestParseFFprobeOutputDoesNotTreatSDRHEVCAsHDR(t *testing.T) {
@@ -93,5 +99,92 @@ func TestParseFrameRateReducesFraction(t *testing.T) {
 	}
 	if numerator, denominator := parseFrameRate("0/0"); numerator != 0 || denominator != 0 {
 		t.Fatalf("invalid rate accepted: %d/%d", numerator, denominator)
+	}
+}
+
+func TestIdentifySourceRemotePathIsPureAndStable(t *testing.T) {
+	resolverCalled := false
+	s := &Service{}
+	s.SetURLResolver(func(path string) (string, []string, bool) {
+		resolverCalled = true
+		return "http://openlist:5244/d/media/movie.mkv?sign=abc", []string{"-user_agent", "nowen-video/1.0"}, true
+	})
+	media := &model.Media{
+		ID:        "m1",
+		FilePath:  "alist://115/media/movie.mkv",
+		FileSize:  4096,
+		UpdatedAt: time.Unix(1700000000, 0).UTC(),
+	}
+
+	identity, err := s.identifySource(media)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !identity.NeedsResolve {
+		t.Fatal("alist:// path must be flagged NeedsResolve")
+	}
+	if identity.Path != "alist://115/media/movie.mkv" {
+		t.Fatalf("identity path must keep the original remote path: %s", identity.Path)
+	}
+	if resolverCalled {
+		t.Fatal("identifySource must stay pure: remote URL resolution belongs to execute()")
+	}
+
+	// 指纹必须稳定：直链每次解析都会变，若参与指纹会导致缓存永不命中
+	again, err := s.identifySource(media)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Fingerprint != identity.Fingerprint {
+		t.Fatal("fingerprint must not depend on the resolved URL")
+	}
+}
+
+func TestIdentifySourceRejectsSTRM(t *testing.T) {
+	s := &Service{}
+
+	// .strm 仍然拒绝
+	strm := &model.Media{ID: "m2", FilePath: "/media/movie.strm"}
+	if _, err := s.identifySource(strm); !errors.Is(err, ErrUnsupportedSource) {
+		t.Fatalf("expected ErrUnsupportedSource for strm, got %v", err)
+	}
+}
+
+func TestIdentifySourceSkipsResolverForLocalAndHTTP(t *testing.T) {
+	resolverCalled := false
+	s := &Service{}
+	s.SetURLResolver(func(path string) (string, []string, bool) {
+		resolverCalled = true
+		return "http://should-not-be-used", nil, true
+	})
+
+	tmp := filepath.Join(t.TempDir(), "movie.mp4")
+	if err := os.WriteFile(tmp, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	local, err := s.identifySource(&model.Media{ID: "m1", FilePath: tmp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local.NeedsResolve {
+		t.Fatal("local file must not be flagged NeedsResolve")
+	}
+
+	httpMedia := &model.Media{
+		ID:        "m2",
+		FilePath:  "http://example.com/movie.mp4",
+		FileSize:  10,
+		UpdatedAt: time.Unix(1700000000, 0).UTC(),
+	}
+	httpID, err := s.identifySource(httpMedia)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if httpID.NeedsResolve {
+		t.Fatal("plain HTTP URL must not be flagged NeedsResolve")
+	}
+
+	if resolverCalled {
+		t.Fatal("resolver must not be called for local files or plain HTTP URLs")
 	}
 }

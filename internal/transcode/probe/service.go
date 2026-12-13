@@ -42,18 +42,36 @@ type Service struct {
 	timeout     time.Duration
 	group       singleflight.Group
 
+	// urlResolver 把 webdav:// / alist:// / s3:// 等远程路径解析为 ffprobe 可
+	// 直接读取的 HTTP 直链，并返回 HTTP 输入所需的前置参数（UA/超时/重连）。
+	// 由上层注入以避免反向 import；ok=false 表示无法解析（如远程存储未启用）。
+	urlResolver func(path string) (probeURL string, inputArgs []string, ok bool)
+
 	cacheHits   atomic.Uint64
 	cacheMisses atomic.Uint64
 	executions  atomic.Uint64
 	failures    atomic.Uint64
 }
 
+// SetURLResolver 注入远程路径解析钩子（见 Service.urlResolver）。
+func (s *Service) SetURLResolver(resolver func(path string) (probeURL string, inputArgs []string, ok bool)) {
+	if s == nil {
+		return
+	}
+	s.urlResolver = resolver
+}
+
 type sourceIdentity struct {
-	MediaID     string
-	Path        string
-	Size        int64
-	ModTimeNS   int64
-	Fingerprint string
+	MediaID string
+	Path    string
+	// NeedsResolve 标记 Path 是待解析的远程 scheme（webdav:// / alist:// /
+	// s3://）。身份与指纹始终基于原始 Path 纯本地计算——解析直链是网络 I/O
+	//（网盘限流时可能耗时数十秒），只允许发生在 execute() 真正执行 ffprobe
+	// 时（缓存未命中），绝不能进入缓存查询路径。
+	NeedsResolve bool
+	Size         int64
+	ModTimeNS    int64
+	Fingerprint  string
 }
 
 func NewService(db *gorm.DB, ffprobePath string, logger *zap.SugaredLogger) (*Service, error) {
@@ -94,7 +112,7 @@ func (s *Service) Probe(ctx context.Context, media *model.Media) (*model.MediaPr
 	if s == nil || s.repo == nil {
 		return nil, fmt.Errorf("media probe service is unavailable")
 	}
-	identity, err := identifySource(media)
+	identity, err := s.identifySource(media)
 	if err != nil {
 		return nil, err
 	}
@@ -150,13 +168,30 @@ func (s *Service) Probe(ctx context.Context, media *model.Media) (*model.MediaPr
 
 func (s *Service) execute(ctx context.Context, identity sourceIdentity) (*model.MediaProbeRecord, error) {
 	s.executions.Add(1)
-	cmd := exec.CommandContext(ctx, s.ffprobePath,
+
+	target := identity.Path
+	var inputArgs []string
+	if identity.NeedsResolve {
+		// 远程 scheme 在此（缓存未命中、即将真正执行 ffprobe）才解析直链
+		if s == nil || s.urlResolver == nil {
+			return nil, ErrUnsupportedSource
+		}
+		resolved, args, ok := s.urlResolver(identity.Path)
+		if !ok || resolved == "" || resolved == identity.Path {
+			return nil, ErrUnsupportedSource
+		}
+		target = resolved
+		inputArgs = args
+	}
+
+	args := append([]string{
 		"-v", "error",
 		"-print_format", "json",
 		"-show_format",
 		"-show_streams",
-		identity.Path,
-	)
+	}, inputArgs...)
+	args = append(args, target)
+	cmd := exec.CommandContext(ctx, s.ffprobePath, args...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -183,7 +218,9 @@ func (s *Service) execute(ctx context.Context, identity sourceIdentity) (*model.
 	return record, nil
 }
 
-func identifySource(media *model.Media) (sourceIdentity, error) {
+// identifySource 是纯本地操作：只基于原始路径计算缓存身份与指纹，
+// 不做任何网络 I/O。远程 scheme 的直链解析延迟到 execute()。
+func (s *Service) identifySource(media *model.Media) (sourceIdentity, error) {
 	if media == nil || strings.TrimSpace(media.ID) == "" {
 		return sourceIdentity{}, fmt.Errorf("media id is required")
 	}
@@ -191,10 +228,12 @@ func identifySource(media *model.Media) (sourceIdentity, error) {
 	if path == "" {
 		return sourceIdentity{}, fmt.Errorf("media source path is required")
 	}
-	lowerPath := strings.ToLower(path)
-	if strings.HasSuffix(lowerPath, ".strm") || strings.HasPrefix(lowerPath, "webdav://") {
+	if strings.HasSuffix(strings.ToLower(path), ".strm") {
 		return sourceIdentity{}, ErrUnsupportedSource
 	}
+
+	needsResolve := strings.Contains(path, "://") &&
+		!strings.HasPrefix(path, "http://") && !strings.HasPrefix(path, "https://")
 
 	size := media.FileSize
 	var modTimeNS int64
@@ -222,11 +261,12 @@ func identifySource(media *model.Media) (sourceIdentity, error) {
 		model.MediaProbeVersion,
 	)))
 	return sourceIdentity{
-		MediaID:     media.ID,
-		Path:        path,
-		Size:        size,
-		ModTimeNS:   modTimeNS,
-		Fingerprint: hex.EncodeToString(hash[:]),
+		MediaID:      media.ID,
+		Path:         path,
+		NeedsResolve: needsResolve,
+		Size:         size,
+		ModTimeNS:    modTimeNS,
+		Fingerprint:  hex.EncodeToString(hash[:]),
 	}, nil
 }
 

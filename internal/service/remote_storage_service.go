@@ -29,6 +29,29 @@ type RemoteStorageService struct {
 	s3FS    *S3FS
 }
 
+const (
+	remoteDefaultReadBlockSizeMB = 8
+	remoteDefaultReadBlockCount  = 4
+)
+
+// clampRemoteCacheDefaults 钳制远程存储缓存参数中的非法零值，返回
+// (ttlHours, blockSizeMB, blockCount)。管理后台历史保存可能把这些字段写成
+// 0 并持久化：块大小/数量为 0 会让 ReadAt 完全无块缓存（每次 seek 都是
+// 全新直链往返），TTL<=0 则被各 FS 构造器视为整体关缓存。块参数一律回落
+// 默认；TTL 仅在启用缓存时回落。
+func clampRemoteCacheDefaults(enableCache bool, ttlHours, blockSizeMB, blockCount, defaultTTLHours int) (int, int, int) {
+	if blockSizeMB <= 0 {
+		blockSizeMB = remoteDefaultReadBlockSizeMB
+	}
+	if blockCount <= 0 {
+		blockCount = remoteDefaultReadBlockCount
+	}
+	if enableCache && ttlHours <= 0 {
+		ttlHours = defaultTTLHours
+	}
+	return ttlHours, blockSizeMB, blockCount
+}
+
 // NewRemoteStorageService 创建统一远程存储服务
 func NewRemoteStorageService(cfg *config.Config, logger *zap.SugaredLogger, vfsMgr *VFSManager) *RemoteStorageService {
 	return &RemoteStorageService{
@@ -75,6 +98,11 @@ func (s *RemoteStorageService) initAlistLocked() error {
 		return fmt.Errorf("Alist 服务器地址不能为空")
 	}
 
+	// 非法零值回落默认（与 viper 默认一致），并同步内存配置便于管理后台显示生效值
+	cfg.CacheTTLHours, cfg.ReadBlockSizeMB, cfg.ReadBlockCount = clampRemoteCacheDefaults(
+		cfg.EnableCache, cfg.CacheTTLHours, cfg.ReadBlockSizeMB, cfg.ReadBlockCount, 12)
+	s.config.Storage.Alist = cfg
+
 	fs := NewAlistFS(
 		cfg.ServerURL, cfg.Username, cfg.Password, cfg.Token,
 		cfg.BasePath, cfg.Timeout, cfg.CacheTTLHours, cfg.EnableCache,
@@ -106,6 +134,11 @@ func (s *RemoteStorageService) initS3Locked() error {
 	if cfg.AccessKey == "" || cfg.SecretKey == "" {
 		return fmt.Errorf("S3 AccessKey / SecretKey 不能为空")
 	}
+
+	// 非法零值回落默认，并同步内存配置（同 initAlistLocked）
+	cfg.CacheTTLHours, cfg.ReadBlockSizeMB, cfg.ReadBlockCount = clampRemoteCacheDefaults(
+		cfg.EnableCache, cfg.CacheTTLHours, cfg.ReadBlockSizeMB, cfg.ReadBlockCount, 24)
+	s.config.Storage.S3 = cfg
 
 	fs := NewS3FS(
 		cfg.Endpoint, cfg.Region, cfg.AccessKey, cfg.SecretKey,

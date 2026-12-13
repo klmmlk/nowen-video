@@ -52,6 +52,11 @@ func (s *WebDAVService) Initialize() error {
 		return fmt.Errorf("WebDAV 服务器地址不能为空")
 	}
 
+	// 非法零值回落默认（与 viper 默认一致），并同步内存配置（同 initAlistLocked）
+	webdavCfg.CacheTTLHours, webdavCfg.ReadBlockSizeMB, webdavCfg.ReadBlockCount = clampRemoteCacheDefaults(
+		webdavCfg.EnableCache, webdavCfg.CacheTTLHours, webdavCfg.ReadBlockSizeMB, webdavCfg.ReadBlockCount, 24)
+	s.config.Storage.WebDAV = webdavCfg
+
 	// 创建 WebDAV 文件系统实例（使用配置中的超时和缓存选项）
 	webdavFS := NewWebDAVFSWithOptions(
 		webdavCfg.ServerURL,

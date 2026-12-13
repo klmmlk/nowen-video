@@ -10,7 +10,7 @@ func (s *Service) Cached(media *model.Media) (*model.MediaProbeRecord, error) {
 	if s == nil || s.repo == nil {
 		return nil, ErrUnsupportedSource
 	}
-	identity, err := identifySource(media)
+	identity, err := s.identifySource(media)
 	if err != nil {
 		return nil, err
 	}
