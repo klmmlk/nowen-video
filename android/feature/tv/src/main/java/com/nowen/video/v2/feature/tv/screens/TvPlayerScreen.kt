@@ -4,6 +4,9 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
@@ -51,7 +54,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -66,6 +73,53 @@ import com.nowen.video.v2.feature.tv.components.formatTvTime
 import java.util.Locale
 import kotlinx.coroutines.delay
 
+/** 一条可选音轨；group 是 ExoPlayer 的 TrackGroup，用于精确覆盖选择。 */
+private data class TvAudioChoice(
+    val group: TrackGroup,
+    val trackIndex: Int,
+    val label: String,
+    val selected: Boolean,
+)
+
+/** 提取可切换的音轨；标签规则与手机版 playerTrackLabel 一致。 */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun tvExtractAudioChoices(tracks: Tracks): List<TvAudioChoice> =
+    tracks.groups
+        .filter { it.type == C.TRACK_TYPE_AUDIO }
+        .flatMapIndexed { groupIndex, group ->
+            (0 until group.length)
+                .filter { group.isTrackSupported(it) }
+                .map { trackIndex ->
+                    val format = group.getTrackFormat(trackIndex)
+                    val language = format.language?.takeIf { it.isNotBlank() && it != "und" }
+                    TvAudioChoice(
+                        group = group.mediaTrackGroup,
+                        trackIndex = trackIndex,
+                        label = format.label?.takeIf { it.isNotBlank() }
+                            ?: language
+                            ?: "音轨 ${groupIndex + trackIndex + 1}",
+                        selected = group.isTrackSelected(trackIndex),
+                    )
+                }
+        }
+
+/** choice 为 null 表示回到自动选择。 */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun tvApplyAudioChoice(
+    parameters: TrackSelectionParameters,
+    choice: TvAudioChoice?,
+): TrackSelectionParameters {
+    val builder = parameters.buildUpon()
+        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+    if (choice != null) {
+        builder.setOverrideForType(TrackSelectionOverride(choice.group, choice.trackIndex))
+    }
+    return builder.build()
+}
+
+/** 退出确认窗口：这段时间内再按一次返回才真正退出播放。 */
+private const val EXIT_CONFIRM_WINDOW_MS = 2_000L
 private const val PERIODIC_PROGRESS_INTERVAL_MS = 10_000L
 private const val TV_CONTROLS_TIMEOUT_MS = 5_000L
 /**
@@ -110,6 +164,12 @@ fun TvPlayerScreen(
     var controlsEpoch by remember(mediaId) { mutableIntStateOf(0) }
     var isPlaying by remember(mediaId) { mutableStateOf(false) }
     var subtitlesEnabled by rememberSaveable(mediaId) { mutableStateOf(true) }
+    // 音轨列表与选择器：仅直连播放支持客户端切换（remux / 会话转码的音频由服务端固定）。
+    var audioTracks by remember(mediaId) { mutableStateOf(emptyList<TvAudioChoice>()) }
+    var showAudioPicker by remember(mediaId) { mutableStateOf(false) }
+    // 退出确认：第一次按返回只提示，EXIT_CONFIRM_WINDOW_MS 内再按才真正退出。
+    var exitConfirmUntilMs by remember(mediaId) { mutableLongStateOf(0L) }
+    var showExitHint by remember(mediaId) { mutableStateOf(false) }
     var displayPositionMs by remember(mediaId) { mutableStateOf(0L) }
     var seekPreviewMs by remember(mediaId) { mutableStateOf<Long?>(null) }
     // 长按连击计数与方向：决定当前步长档位；换方向或停手后重置。
@@ -119,6 +179,9 @@ fun TvPlayerScreen(
     var pausedForPreview by remember(mediaId) { mutableStateOf(false) }
     // 上次方向键 seek 的时刻：超过 STREAK_RESET_MS 没按则连击计数归零。
     var lastSeekKeyAtMs by remember(mediaId) { mutableLongStateOf(0L) }
+    // 预览 seek 主动暂停播放时置位：此时 onIsPlayingChanged 不应弹出控件条，
+    // 否则长按方向键会被控件抢走焦点，快进直接失效。
+    var pausingForSeekPreview by remember(mediaId) { mutableStateOf(false) }
     var playerDurationMs by remember(mediaId) { mutableStateOf(0L) }
     var unsupportedTrackMessage by remember(mediaId) { mutableStateOf<String?>(null) }
     // remux 换源会触发非用户操作的 SEEK discontinuity（位置重置到 0）。
@@ -234,13 +297,16 @@ fun TvPlayerScreen(
      * 长按变速：连续同方向按键时 seekStreak 递增，单次步长按档位放大；
      * 换方向或停手提交后计数清零，重新从 10 秒起步。
      */
-    fun previewSeekBy(direction: Int) {
+    fun previewSeekBy(direction: Int, isRepeat: Boolean) {
         val duration = effectiveDurationMs()
         if (duration <= 0L) return
         if (seekPreviewMs == null) {
             // 首次进入预览：暂停画面，避免按住期间画面继续走。
             pausedForPreview = player.isPlaying
-            if (player.isPlaying) player.pause()
+            if (player.isPlaying) {
+                pausingForSeekPreview = true
+                player.pause()
+            }
             isPlaying = false
         }
         val now = SystemClock.elapsedRealtime()
@@ -250,7 +316,13 @@ fun TvPlayerScreen(
             seekStreak = 0
         }
         lastSeekKeyAtMs = now
-        seekStreak += 1
+        // 点按（repeatCount==0）固定用最小档，不参与变速；
+        // 只有长按产生的重复事件才累加连击、逐级加速。
+        if (isRepeat) {
+            seekStreak += 1
+        } else {
+            seekStreak = 1
+        }
         val step = currentSeekStepMs()
         val base = seekPreviewMs ?: displayPositionMs
         seekPreviewMs = (base + direction * step).coerceIn(0L, duration)
@@ -303,6 +375,23 @@ fun TvPlayerScreen(
         revealControls()
     }
 
+    /** 直连播放时切换音轨；remux / 会话转码的音频流由服务端固定，切不了。 */
+    fun selectAudioTrack(choice: TvAudioChoice?) {
+        val current = viewModel.state.value
+        if (current.sessionManaged || current.streamSeekRestart) {
+            unsupportedTrackMessage = "当前播放方式不支持切换音轨"
+            showAudioPicker = false
+            revealControls()
+            return
+        }
+        player.trackSelectionParameters = tvApplyAudioChoice(
+            parameters = player.trackSelectionParameters,
+            choice = choice,
+        )
+        showAudioPicker = false
+        revealControls()
+    }
+
     fun toggleSubtitles() {
         subtitlesEnabled = !subtitlesEnabled
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -311,11 +400,26 @@ fun TvPlayerScreen(
         revealControls()
     }
 
-    BackHandler(enabled = controlsVisible) {
-        controlsVisible = false
+    /** 退出播放需要连按两次返回，避免误触。 */
+    fun requestExitPlayback() {
+        val now = SystemClock.elapsedRealtime()
+        if (now < exitConfirmUntilMs) {
+            exitConfirmUntilMs = 0L
+            showExitHint = false
+            leavePlayback("navigate_back", onBack)
+            return
+        }
+        exitConfirmUntilMs = now + EXIT_CONFIRM_WINDOW_MS
+        showExitHint = true
     }
-    BackHandler(enabled = !controlsVisible) {
-        leavePlayback("navigate_back", onBack)
+
+    // 只用一个 BackHandler：控件可见时先收起控件，不可见时进入退出确认。
+    BackHandler {
+        if (controlsVisible) {
+            controlsVisible = false
+        } else {
+            requestExitPlayback()
+        }
     }
 
     LaunchedEffect(state.playbackUrl, state.resumePositionMs, state.externalSubtitles, session.activeServer?.baseUrl) {
@@ -342,6 +446,13 @@ fun TvPlayerScreen(
 
     LaunchedEffect(state.playbackSpeed) {
         player.setPlaybackSpeed(state.playbackSpeed)
+    }
+
+    LaunchedEffect(showExitHint) {
+        if (showExitHint) {
+            delay(EXIT_CONFIRM_WINDOW_MS)
+            showExitHint = false
+        }
     }
 
     LaunchedEffect(controlsVisible, controlsEpoch, isPlaying) {
@@ -398,7 +509,12 @@ fun TvPlayerScreen(
                 isPlaying = playing
                 if (!playing && player.playbackState == Player.STATE_READY) {
                     reportCurrentProgress(force = true)
-                    revealControls()
+                    // 预览 seek 主动暂停时不要弹控件条，否则方向键会被焦点导航吃掉。
+                    if (pausingForSeekPreview) {
+                        pausingForSeekPreview = false
+                    } else {
+                        revealControls()
+                    }
                 }
                 viewModel.heartbeat(
                     relativePositionMs = player.currentPosition.coerceAtLeast(0L),
@@ -410,7 +526,6 @@ fun TvPlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                 if (duration != null) playerDurationMs = duration
-                android.util.Log.i("TvPlayer", "state=$playbackState duration=$duration tracks=${player.currentTracks.groups.joinToString { it.toString() }}")
                 if (playbackState == Player.STATE_ENDED) {
                     val current = viewModel.state.value
                     viewModel.reportProgress(
@@ -430,12 +545,11 @@ fun TvPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                android.util.Log.e("TvPlayer", "playback error code=${error.errorCode} name=${error.errorCodeName} msg=${error.message}", error)
                 viewModel.onPlayerError(error, player.currentPosition)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                android.util.Log.i("TvPlayer", "tracks changed: groups=${tracks.groups.size} groups=${tracks.groups.joinToString { g -> "${g.type}-${g.length}-${g.getTrackFormat(0).sampleMimeType ?: "?"}" }}")
+                audioTracks = tvExtractAudioChoices(tracks)
                 // AOSP TV x86 emulator 等设备可能没有 AV1/HEVC 解码器，
                 // ExoPlayer 找不到解码器时静默跳过视频轨道 —— 不抛 onPlayerError，
                 // 导致画面纯黑、只有声音。这里主动检测到 video track 全部
@@ -453,7 +567,6 @@ fun TvPlayerScreen(
                         else -> mime
                     }
                     val message = "当前设备不支持该视频编码（$codecLabel），请尝试其他剧集或更换设备"
-                    android.util.Log.w("TvPlayer", "unsupported video track: $mime, surfacing error UI")
                     unsupportedTrackMessage = message
                     revealControls()
                 } else if (videoGroups.any { group ->
@@ -467,7 +580,6 @@ fun TvPlayerScreen(
             }
 
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                android.util.Log.i("TvPlayer", "video size changed: $videoSize")
             }
 
             override fun onPositionDiscontinuity(
@@ -526,6 +638,16 @@ fun TvPlayerScreen(
             .focusRequester(rootFocusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
+                // 返回键优先在这里处理：控件可见时收起控件，避免被按钮焦点消费。
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
+                    if (controlsVisible) {
+                        controlsVisible = false
+                        return@onPreviewKeyEvent true
+                    }
+                    // 控件已收起：第一次只提示，第二次才退出。
+                    requestExitPlayback()
+                    return@onPreviewKeyEvent true
+                }
                 // 控件可见时把方向键留给焦点导航；隐藏时接管全部 D-pad 按键。
                 if (controlsVisible || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
@@ -534,11 +656,11 @@ fun TvPlayerScreen(
                         true
                     }
                     Key.DirectionLeft -> {
-                        previewSeekBy(-1)
+                        previewSeekBy(-1, event.nativeKeyEvent.repeatCount > 0)
                         true
                     }
                     Key.DirectionRight -> {
-                        previewSeekBy(1)
+                        previewSeekBy(1, event.nativeKeyEvent.repeatCount > 0)
                         true
                     }
                     // 上键不映射任何操作（音量交给电视遥控器的音量键），
@@ -581,6 +703,70 @@ fun TvPlayerScreen(
         if (state.loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
+            }
+        }
+        if (showExitHint) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xCC20202E))
+                    .padding(horizontal = 22.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    "再按一次返回键退出播放",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        }
+        if (showAudioPicker) {
+            // 音轨选择：TV 风格居中面板，D-pad 上下移动、OK 确认、返回关闭。
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0xB0000000))
+                    .clickable(enabled = false) {}
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
+                            showAudioPicker = false
+                            revealControls()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xF2202030))
+                        .padding(horizontal = 28.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "选择音轨",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    audioTracks.forEach { choice ->
+                        TvAudioRow(
+                            label = choice.label,
+                            selected = choice.selected,
+                            onClick = { selectAudioTrack(choice) },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "按返回键关闭",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
         unsupportedTrackMessage?.let { message ->
@@ -659,6 +845,8 @@ fun TvPlayerScreen(
                 durationMs = effectiveDurationMs(),
                 isPlaying = isPlaying,
                 subtitlesEnabled = subtitlesEnabled,
+                audioTrackCount = audioTracks.size,
+                onAudioClick = { showAudioPicker = true },
                 onTogglePlayPause = ::togglePlayPause,
                 onSeekDelta = ::seekBy,
                 onToggleSubtitles = ::toggleSubtitles,
@@ -697,5 +885,46 @@ private fun tvSubtitleMimeType(format: String, path: String = ""): String {
         "ass", "ssa" -> MimeTypes.TEXT_SSA
         "ttml", "xml" -> MimeTypes.APPLICATION_TTML
         else -> MimeTypes.APPLICATION_SUBRIP
+    }
+}
+
+/** 音轨选择行：聚焦高亮，点击切换。 */
+@Composable
+private fun TvAudioRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .width(320.dp)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(shape)
+            .background(
+                when {
+                    focused -> MaterialTheme.colorScheme.primary
+                    selected -> Color.White.copy(alpha = 0.18f)
+                    else -> Color.White.copy(alpha = 0.08f)
+                },
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Text(
+                "✓",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
     }
 }

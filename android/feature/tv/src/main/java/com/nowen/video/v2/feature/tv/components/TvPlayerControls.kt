@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Forward10
@@ -56,6 +57,8 @@ fun TvPlayerControls(
     onTogglePlayPause: () -> Unit,
     onSeekDelta: (Long) -> Unit,
     onToggleSubtitles: () -> Unit,
+    onAudioClick: () -> Unit,
+    audioTrackCount: Int,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -105,6 +108,14 @@ fun TvPlayerControls(
                 label = "快进 10 秒",
                 onClick = { onSeekDelta(10_000L) },
             )
+            // 多音轨时才显示切换入口，单音轨不占位。
+            if (audioTrackCount > 1) {
+                TvControlButton(
+                    icon = Icons.Filled.Audiotrack,
+                    label = "音轨",
+                    onClick = onAudioClick,
+                )
+            }
             TvControlButton(
                 icon = Icons.Filled.ClosedCaption,
                 label = if (subtitlesEnabled) "关闭字幕" else "开启字幕",
